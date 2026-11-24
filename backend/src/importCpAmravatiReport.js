@@ -29,7 +29,7 @@ const require = createRequire(import.meta.url);
 const pdfParse = require('pdf-parse');
 
 export const UNIT = 'CP Amravati';
-export const CP_AMRAVATI_IMPORT_VERSION = 1;
+export const CP_AMRAVATI_IMPORT_VERSION = 2;
 
 const SECTION_HEADINGS = [
   [/^property\s+report$/i, 'property'],
@@ -225,8 +225,8 @@ function setKpi(data, name, value, { section } = {}) {
   row.actual = fmt(value);
 }
 
-// Adds a CP Amravati-only F&B Outlets row (the shared schema names CP Nagpur's
-// outlets, which don't exist here). Same id convention as schemaRowsToKpis.
+// Adds a CP Amravati-only F&B Outlets row for a figure the shared schema has no
+// row for (Services). Same id convention as schemaRowsToKpis.
 function ensureFnbOutletRow(data, name) {
   data.hotels = data.hotels ?? [];
   if (data.hotels.some((r) => r.unit === UNIT && r.name === name)) return;
@@ -248,8 +248,9 @@ function ensureFnbOutletRow(data, name) {
  * Imports the StayLink "Room Revenue_CENTRE POINT AMRAVATI_*.pdf" Night Audit
  * Report for business date `outDate`.
  *   Property report  → Occupancy %, Rooms Sold, ARR (ADR), RevPAR
- *   Room revenue     → Room Revenue (pre-tax); POS / Services revenue as
- *                      CP Amravati-only F&B Outlets rows when non-zero;
+ *   Room revenue     → Room Revenue (pre-tax); POS revenue → Bougainvillea
+ *                      Revenue (the hotel's restaurant); Services revenue as a
+ *                      CP Amravati-only F&B Outlets row when non-zero;
  *                      Total → P&L revenueToday
  *   Payments report  → settlement matrix (Cash / UPI / Credit Card / OTA …)
  *   House report     → kept in notes (as-of-print-time counters, not a forecast)
@@ -308,14 +309,18 @@ export async function importCpAmravatiNightAudit(file, outDate, { extraFiles = {
   setKpi(data, 'ARR', adr, { section: roomSection });
   setKpi(data, 'RevPAR', revpar, { section: roomSection });
 
-  // Shared-schema F&B rows name CP Nagpur's outlets; StayLink only reports POS and
-  // Services totals, so those get unit-only rows — and only when they carry money,
-  // otherwise the section would be a permanent block of zeros.
-  for (const [name, value] of [['POS Revenue', posRevenue], ['Services Revenue', servicesRevenue]]) {
-    if (value > 0) {
-      ensureFnbOutletRow(data, name);
-      setKpi(data, name, value, { section: 'F&B Outlets' });
-    }
+  // StayLink reports one POS total: the hotel's restaurant, Bougainvillea. It goes
+  // on the shared schema's Bougainvillea Revenue row and is written even at zero,
+  // so the outlet always shows in the Amravati section and the F&B Outlet Sales
+  // chart. Until Nov 2026 it was a unit-only "POS Revenue" row (see
+  // foldAmravatiPosRevenue in schema.js), dropped here now the figure is restated.
+  setKpi(data, 'Bougainvillea Revenue', posRevenue, { section: 'F&B Outlets' });
+  data.hotels = data.hotels.filter((r) => !(r.unit === UNIT && r.name === 'POS Revenue'));
+  // Services has no schema row; it gets a unit-only one, and only when it carries
+  // money — otherwise it would be a permanent zero.
+  if (servicesRevenue > 0) {
+    ensureFnbOutletRow(data, 'Services Revenue');
+    setKpi(data, 'Services Revenue', servicesRevenue, { section: 'F&B Outlets' });
   }
 
   if (totalRevenue !== undefined) {

@@ -23,6 +23,7 @@ import {
   stripToday,
   UNITS
 } from '../lib/calculations';
+import { MICKYS_FLASH_MAIL_SECTIONS, mickysFlashRows } from '../lib/mickys';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -364,8 +365,14 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
   const cpAmravatiRoomRevenueRows = (data?.hotels ?? []).filter(
     (row) => row.unit === 'CP Amravati' && row.section === 'Room Revenue & Occupancy'
   );
-  const mickysLeadRows = (data?.mickys ?? []).filter((row) => row.section === 'Leads Pipeline');
-  const mickysOrderRevenueRows = (data?.mickys ?? []).filter((row) => row.section === 'Orders & Revenue');
+  // The shared F&B schema lists CP Nagpur's outlets; here only the hotel's own
+  // restaurant applies (always shown) plus any other row that carries a figure.
+  const isAmravatiFnbRow = (row) => row.unit === 'CP Amravati' && row.section === 'F&B Outlets'
+    && (row.name === 'Bougainvillea Revenue' || String(row.actual ?? '').trim() !== '');
+  const cpAmravatiFnbRows = (data?.hotels ?? []).filter(isAmravatiFnbRow);
+  const mickysRows = mickysFlashRows(data?.mickys ?? []);
+  const mickysLeadRows = mickysRows.filter((row) => row.section === 'Leads Pipeline');
+  const mickysOrderRevenueRows = mickysRows.filter((row) => row.section === 'Orders & Revenue');
   const purosoulRevenueRows = (data?.purosoul ?? []).filter((row) => (
     row.section === 'Revenue & Cost' && !HIDDEN_PUROSOUL_REVENUE_COST_ROWS.has(row.name)
   ));
@@ -433,6 +440,7 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
   const weekCpnBanquetRows = buildWeeklyRows('CP Nagpur', 'Banquets');
   const weekCpNmRoomRows = buildWeeklyRows('CP NM', 'Room Revenue & Occupancy');
   const weekCpAmravatiRoomRows = buildWeeklyRows('CP Amravati', 'Room Revenue & Occupancy');
+  const weekCpAmravatiFnbRows = buildWeeklyRows('CP Amravati', 'F&B Outlets', cpAmravatiFnbRows.map((row) => row.name));
   const weekCpnMix = activeWeekPeriod?.occupancyMix?.['CP Nagpur'];
   const weekCpNmMix = activeWeekPeriod?.occupancyMix?.['CP NM'];
   const weeklyPnlData = useMemo(() => buildWeeklyPnlData(data, activeWeekPeriod), [activeWeekPeriod, data]);
@@ -470,7 +478,6 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
   const cpDeliveryRows = (data?.cpDelivery ?? []).some((row) => String(row.actual ?? '').trim() !== '')
     ? data.cpDelivery
     : [];
-  const mickysRows = data?.mickys ?? [];
   const purosoulRows = data?.purosoul ?? [];
   const pabloSections = [...new Set(pabloRows.map((row) => row.section))];
   const daliSections = [...new Set(daliRows.map((row) => row.section))];
@@ -632,21 +639,25 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
           >
             <KpiTable rows={cpAmravatiRoomRevenueRows} />
           </SectionCard>
+          <SectionCard
+            title="CP Amravati: F&B Outlets"
+            subtitle={`${cpAmravatiFnbRows.length} KPI${cpAmravatiFnbRows.length === 1 ? '' : 's'}`}
+            icon={SECTION_ICONS.restaurant}
+            tone="teal"
+            defaultOpen
+          >
+            <KpiTable rows={cpAmravatiFnbRows} />
+          </SectionCard>
           <div id="daily-fnb" className="scroll-mt-24">
             <FnbOutletSalesChart data={data} />
           </div>
           <GroupDivider label="Cloud Kitchen & Specialty" />
           <div id="daily-specialty" className="scroll-mt-24" />
           <UnitRevenueHeader unit="Micky's" rows={dailyPnlRows} />
-          {data?.mickysDayEnd ? (
-            // Day End Report mail (Oct 2026 on). Revenue still comes from the Tally
-            // sales mail, so flag it when that one hasn't landed yet.
-            <MickysDayEnd
-              report={data.mickysDayEnd}
-              titlePrefix="Micky's: "
-              notice={data?.importSource?.mickysSalesImportedAt ? '' : "Tally daily sales mail not received — Micky's P&L revenue is pending."}
-            />
-          ) : data?.importSource?.mickysSalesImportedAt ? (
+          {/* Revenue from the Tally daily sales mail (Orders & Revenue, or a status
+              card while it is missing / came with no sales), then Sales Executive
+              KPI from the Day End Report mail — see lib/mickys.js. */}
+          {data?.importSource?.mickysSalesImportedAt ? (
             <>
               {/* Leads Pipeline came from the CRM Daily Report mail, retired Oct 2026. */}
               {mickysLeadRows.length ? (
@@ -690,6 +701,7 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
               rows={[]}
             />
           )}
+          <MickysDayEnd report={data?.mickysDayEnd} titlePrefix="Micky's: " only={MICKYS_FLASH_MAIL_SECTIONS} />
           <GroupDivider label="Manufacturing" />
           <div id="daily-manufacturing" className="scroll-mt-24" />
           <UnitRevenueHeader unit="Purosoul" rows={dailyPnlRows} />
@@ -900,6 +912,9 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
           <UnitRevenueHeader unit="CP Amravati" rows={weeklyPnlRows} scope="week to date" />
           <SectionCard title="CP Amravati: Room Revenue & Occupancy" subtitle="Week-to-date hotel KPIs" icon={SECTION_ICONS.hotel} tone="teal" defaultOpen>
             <WeeklyKpiTable rows={weekCpAmravatiRoomRows} />
+          </SectionCard>
+          <SectionCard title="CP Amravati: F&B Outlets" subtitle="Week-to-date outlet KPIs" icon={SECTION_ICONS.restaurant} tone="teal" defaultOpen>
+            <WeeklyKpiTable rows={weekCpAmravatiFnbRows} />
           </SectionCard>
           <div id="weekly-fnb" className="scroll-mt-24">
             <FnbOutletSalesChart data={data} period={activeWeekPeriod} mode="week" />

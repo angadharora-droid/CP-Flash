@@ -1,5 +1,5 @@
 import PDFDocument from 'pdfkit';
-import { UNITS, settlementModes } from './schema.js';
+import { HOTEL_UNITS, UNITS, settlementModes } from './schema.js';
 
 const SHEET_URLS = {
   bankPosition: 'https://docs.google.com/spreadsheets/d/1X_e5_fMfaaMHnlKkqHpYZyWBSsaXzvHf/',
@@ -20,6 +20,24 @@ const UNIT_REVENUE_META = {
 };
 
 const HIDDEN_PUROSOUL_REVENUE_COST_ROWS = new Set(['RM Cost Today', 'RM Cost %', 'Revenue MTD', 'Purchase MTD']);
+
+// Micky's on the flash (Nov 2026): revenue is the Tally daily sales mail's Order
+// Revenue row, and of the Day End Report mail only Sales Executive KPI is shown.
+// The mail's sales, collection, receivables and stock figures come from the CRM's
+// own Tally sync; by the mail's own note its last push was 9-10 Oct 2026, and it
+// has shown zero sales and frozen balances since. They are still imported and
+// stay on the Micky's page; widen the pattern (or drop a row name below) to bring
+// one back to the flash.
+const MICKYS_FLASH_MAIL_SECTIONS = /executive/i;
+const MICKYS_DAY_END_MONEY_ROWS = new Set(['Orders Received', 'Orders Dispatched', 'Collection Received', 'Outstanding Receivables', 'Closing Stock Value']);
+
+function mickysFlashRows(rows = []) {
+  return rows.filter((row) => !MICKYS_DAY_END_MONEY_ROWS.has(row.name));
+}
+
+// CP Amravati's F&B Outlets: of the shared schema's outlet rows only its own
+// restaurant applies, and that one shows even on a day with no figure.
+const AMRAVATI_FNB_ROWS = { requireValue: ['F&B Outlets'], keepRows: ['Bougainvillea Revenue'] };
 
 function stripToday(name) {
   return String(name ?? '').replace(/\s*\btoday\b\s*$/i, '').trim();
@@ -490,13 +508,16 @@ export function createDailyFlashPdf(data, date, options = {}) {
 
   const CHART_PALETTE = [colors.primary, '#6f3d74', '#9a5a00', '#0f9487', '#ba1a1a', '#3f6fb5', '#b5447a'];
 
+  // Rows flagged `keep` stay listed at zero: no slice, but a legend line.
   function normalizedDonutRows(entries) {
-    return entries.filter((e) => numberValue(e.value) > 0).sort((a, b) => b.value - a.value);
+    return entries.filter((e) => numberValue(e.value) > 0 || e.keep).sort((a, b) => b.value - a.value);
   }
 
   function donutChart(title, subtitle, entries, chartOptions = {}) {
     const chartRows = normalizedDonutRows(entries);
-    if (!chartRows.length) return;
+    // Zero rows sort last, so a slice and its legend line share an index (and colour).
+    const slices = chartRows.filter((row) => numberValue(row.value) > 0);
+    if (!slices.length) return;
     const total = chartRows.reduce((sum, e) => sum + numberValue(e.value), 0);
     const ROW_H = 28;
     const CARD_H = Math.max(226, 58 + chartRows.length * ROW_H + 16);
@@ -518,9 +539,9 @@ export function createDailyFlashPdf(data, date, options = {}) {
 
     const toRad = (deg) => (deg * Math.PI) / 180;
     const GAP_DEG = 2.5;
-    const totalArc = 360 - GAP_DEG * chartRows.length;
+    const totalArc = 360 - GAP_DEG * slices.length;
     let startAngle = -90;
-    chartRows.forEach((row, i) => {
+    slices.forEach((row, i) => {
       const sliceAngle = (numberValue(row.value) / total) * totalArc;
       const endAngle = startAngle + sliceAngle;
       const color = row.color ?? CHART_PALETTE[i % CHART_PALETTE.length];
@@ -670,12 +691,17 @@ export function createDailyFlashPdf(data, date, options = {}) {
   }
 
   function columnChart(title, subtitle, entries, chartOptions = {}) {
-    const chartRows = entries.filter((e) => numberValue(e.value) > 0).sort((a, b) => b.value - a.value);
-    if (!chartRows.length) return;
+    // Rows flagged `keep` hold their place at zero (a "Rs. 0" label, no bar).
+    const chartRows = entries.filter((e) => numberValue(e.value) > 0 || e.keep).sort((a, b) => b.value - a.value);
     const total = chartRows.reduce((sum, e) => sum + numberValue(e.value), 0);
+    if (!total) return;
     const maxVal = Math.max(...chartRows.map((e) => numberValue(e.value)));
     const scaleMax = maxVal * 1.14;
-    const CARD_H = 300;
+    const n = chartRows.length;
+    // Past five outlets the share pills no longer fit their names on one row.
+    const PILL_ROW_H = 23;
+    const pillsPerRow = n > 5 ? Math.ceil(n / 2) : n;
+    const CARD_H = 300 + (Math.ceil(n / pillsPerRow) - 1) * PILL_ROW_H;
     ensureSpace(CARD_H + 10);
     const y = doc.y;
     const x = 36;
@@ -708,7 +734,6 @@ export function createDailyFlashPdf(data, date, options = {}) {
     }
 
     // Bars — wider so the gap between them feels tighter
-    const n = chartRows.length;
     const barGroupW = chartW / n;
     const barW = Math.min(72, barGroupW * 0.72);
     const r = 5;
@@ -737,35 +762,36 @@ export function createDailyFlashPdf(data, date, options = {}) {
         labelText, labelX, labelY + 2.5, { width: labelW, align: 'center', lineBreak: false }
       );
 
-      // X-axis name below baseline
+      // X-axis name below baseline — a name wider than its column
+      // ("Bougainvillea Amravati") wraps onto a second line.
       doc.fillColor(colors.muted).font('Helvetica').fontSize(7).text(
-        safeText(row.name), bx - 8, bottomY + 7, { width: barW + 16, align: 'center', lineBreak: false }
+        safeText(row.name), bx - 8, bottomY + 7, { width: barW + 16, height: 18, align: 'center' }
       );
     });
 
     // Share pills — taller with more internal padding
     const pillsY = bottomY + 26;
     const pillGap = 8;
-    const pillW = Math.floor((chartW - pillGap * (n - 1)) / n);
+    const pillW = Math.floor((chartW - pillGap * (pillsPerRow - 1)) / pillsPerRow);
     chartRows.forEach((row, i) => {
       const color = row.color ?? CHART_PALETTE[i % CHART_PALETTE.length];
       const share = total ? Math.round((numberValue(row.value) / total) * 100) : 0;
-      const px = chartX + i * (pillW + pillGap);
-      doc.fillColor(color).opacity(0.1).roundedRect(px, pillsY, pillW, 17, 8).fill();
+      const px = chartX + (i % pillsPerRow) * (pillW + pillGap);
+      const py = pillsY + Math.floor(i / pillsPerRow) * PILL_ROW_H;
+      doc.fillColor(color).opacity(0.1).roundedRect(px, py, pillW, 17, 8).fill();
       doc.opacity(1);
-      doc.roundedRect(px, pillsY, pillW, 17, 8).strokeColor(color).lineWidth(0.5).stroke();
-      doc.fillColor(color).font('Helvetica-Bold').fontSize(7).text(
-        safeText(`${row.name}  ${share}%`), px + 6, pillsY + 4.5, { width: pillW - 12, align: 'center', lineBreak: false }
-      );
+      doc.roundedRect(px, py, pillW, 17, 8).strokeColor(color).lineWidth(0.5).stroke();
+      doc.fillColor(color).font('Helvetica-Bold').fontSize(7);
+      doc.text(fitText(safeText(`${row.name}  ${share}%`), pillW - 12), px + 6, py + 4.5, { width: pillW - 12, align: 'center', lineBreak: false });
     });
 
     doc.y = y + CARD_H + 6;
   }
 
+  // Hotels stay listed at Rs. 0: they are open every day, so a zero means the
+  // feed reported nothing — worth seeing, where an idle unit is simply left out.
   function revenueShareChart(dataRows, title, subtitle) {
-    const entries = dataRows
-      .map((row) => ({ name: row.unit, value: numberValue(row.revenueToday) }))
-      .filter((e) => e.value > 0);
+    const entries = dataRows.map((row) => ({ name: row.unit, value: numberValue(row.revenueToday), keep: HOTEL_UNITS.includes(row.unit) }));
     donutChart(title, subtitle, entries, { accent: colors.primary });
   }
 
@@ -893,24 +919,19 @@ export function createDailyFlashPdf(data, date, options = {}) {
   const tomorrowStr = (() => { const d = new Date(`${date}T00:00:00`); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); })();
   const dayAfterStr = (() => { const d = new Date(`${date}T00:00:00`); d.setDate(d.getDate() + 2); return d.toISOString().slice(0, 10); })();
 
-  function renderHotelSections(unit, sectionNames, { requireValue = [] } = {}) {
+  function renderHotelSections(unit, sectionNames, { requireValue = [], keepRows = [] } = {}) {
     const label = unit === 'CP NM' ? 'CP Navi Mumbai' : unit;
     const hotelRows = data.hotels ?? [];
     const hasValue = (row) => String(row.actual ?? '').trim() !== '' || String(row.mtd ?? '').trim() !== '';
     for (const section of sectionNames) {
       let rows = hotelRows.filter((row) => row.unit === unit && row.section === section);
       // Shared-schema sections list every unit's rows (CP NM has no Meeting Point /
-      // Freakk / High Steaks) — for these sections only rows with data make the cut.
-      if (requireValue.includes(section)) rows = rows.filter(hasValue);
+      // Freakk / High Steaks) — for these sections only rows with data make the cut,
+      // plus the unit's own outlets named in `keepRows`, which show even when blank.
+      if (requireValue.includes(section)) rows = rows.filter((row) => hasValue(row) || keepRows.includes(row.name));
       const title = section === 'Forecast' ? `${label} - Forecast – ${niceDate(data.forecastDate ?? dayAfterStr)}` : `${label} - ${section}`;
       if (rows.length) kpiTable(title, rows);
     }
-  }
-
-  // A hotel whose feed hasn't delivered for the day (CP Amravati went live Sep
-  // 2026) renders nothing rather than a block of blank rows.
-  function hotelHasData(unit) {
-    return (data.hotels ?? []).some((row) => row.unit === unit && row.section === 'Room Revenue & Occupancy' && String(row.actual ?? '').trim() !== '');
   }
 
   // ── Helper: render F&B outlet column chart ───────────────────────────────────
@@ -934,11 +955,11 @@ export function createDailyFlashPdf(data, date, options = {}) {
     table(['SKU', 'Produced', 'Dispatched', 'Closing Stock', 'MTD Dispatched'], skuTableRows, skuOpts);
   }
 
-  // ── Helper: render Micky's Day End Report (data.mickysDayEnd) ────────────────
-  // Mirrors the mail: headline tiles, then each section's notes and tables in
-  // order. The standard PDF fonts have no ✓ / ✗ / ● glyphs, so the importer's
-  // tone (from those marks) is shown as colour instead.
-  function renderMickysDayEnd(report) {
+  // ── Helper: render Micky's Day End Report sections (data.mickysDayEnd) ───────
+  // Mirrors the mail for the sections whose title matches `sectionPattern`: each
+  // one's notes and tables in order. The standard PDF fonts have no ✓ / ✗ / ●
+  // glyphs, so the importer's tone (from those marks) is shown as colour instead.
+  function renderMickysDayEnd(report, sectionPattern) {
     const plain = (s) => String(s ?? '')
       .replace(/✓/g, 'OK')
       .replace(/✗/g, 'X')
@@ -947,13 +968,8 @@ export function createDailyFlashPdf(data, date, options = {}) {
       .replace(/\s+/g, ' ')
       .trim();
     const toneColor = { good: colors.green, bad: colors.red, critical: colors.red };
-    const tiles = report.tiles ?? [];
-    if (tiles.length) {
-      summaryCards(tiles.map((tile) => ({ label: tile.label, value: money(tile.value) })));
-      if (report.tallyNote) sourceNotice(plain(report.tallyNote));
-    }
 
-    for (const section of report.sections ?? []) {
+    for (const section of (report?.sections ?? []).filter((s) => sectionPattern.test(s.title))) {
       const blocks = section.blocks ?? [];
       const tables = blocks.filter((block) => block.type === 'table');
       const firstTable = tables[0];
@@ -1089,27 +1105,27 @@ export function createDailyFlashPdf(data, date, options = {}) {
       renderHotelSections('CP NM', ['Room Revenue & Occupancy', 'Forecast', 'F&B Outlets'], { requireValue: ['F&B Outlets'] });
     }
 
-    // 5b. CP Amravati (StayLink night audit): Room Revenue & Occupancy → F&B Outlets
-    if (hasSection('hotels') && hotelHasData('CP Amravati')) {
+    // 5b. CP Amravati (StayLink night audit): Room Revenue & Occupancy → F&B Outlets.
+    //     Always rendered, like the other hotels — blank until the day's mail lands.
+    if (hasSection('hotels')) {
       renderUnitRevenueHeader('CP Amravati');
-      renderHotelSections('CP Amravati', ['Room Revenue & Occupancy', 'F&B Outlets'], { requireValue: ['F&B Outlets'] });
+      renderHotelSections('CP Amravati', ['Room Revenue & Occupancy', 'F&B Outlets'], AMRAVATI_FNB_ROWS);
     }
 
     // 6. F&B Outlet Sales column chart
     if (hasSection('fnb')) renderFnbOutletChart();
 
-    // 7. Micky's: the Day End Report mail (Oct 2026 on) when it's in; otherwise the
-    //    legacy Leads Pipeline + Orders & Revenue tables, amber notice if no sales.
+    // 7. Micky's: revenue from the Tally daily sales mail — the Orders & Revenue
+    //    table, a red card while that mail is missing, an amber one when it came
+    //    with no sales — then Sales Executive KPI from the Day End Report mail.
     if (hasSection('mickys')) {
       renderUnitRevenueHeader("Micky's");
-      const mickysRows = data.mickys ?? [];
+      const mickysRows = mickysFlashRows(data.mickys);
       const mickysImportedAt = data.importSource?.mickysSalesImportedAt;
-      if (data.mickysDayEnd?.sections?.length) {
-        if (!mickysImportedAt) sourceNotice("Tally daily sales mail not received - Micky's P&L revenue is pending.");
-        renderMickysDayEnd(data.mickysDayEnd);
-      } else if (!mickysImportedAt) {
+      if (!mickysImportedAt) {
         mailStatusCard("Micky's by CP Foods", null, 0);
       } else {
+        // Leads Pipeline came from the CRM Daily Report mail, retired Oct 2026.
         const leadsRows = mickysRows.filter((row) => row.section === 'Leads Pipeline');
         if (leadsRows.length) kpiTable("Micky's - Leads Pipeline", leadsRows);
         const orderRows = mickysRows.filter((row) => row.section === 'Orders & Revenue');
@@ -1120,6 +1136,7 @@ export function createDailyFlashPdf(data, date, options = {}) {
           mailStatusCard("Micky's - Orders & Revenue", mickysImportedAt, 0);
         }
       }
+      renderMickysDayEnd(data.mickysDayEnd, MICKYS_FLASH_MAIL_SECTIONS);
     }
 
     // 8. Purosoul sections + SKU
@@ -1186,9 +1203,9 @@ export function createDailyFlashPdf(data, date, options = {}) {
     }
 
     // 5b. CP Amravati: Room Revenue & Occupancy → F&B Outlets (no occupancy-mix feed)
-    if (hasSection('hotels') && hotelHasData('CP Amravati')) {
+    if (hasSection('hotels')) {
       renderUnitRevenueHeader('CP Amravati');
-      renderHotelSections('CP Amravati', ['Room Revenue & Occupancy', 'F&B Outlets'], { requireValue: ['F&B Outlets'] });
+      renderHotelSections('CP Amravati', ['Room Revenue & Occupancy', 'F&B Outlets'], AMRAVATI_FNB_ROWS);
     }
 
     // 6. F&B Outlet Sales column chart
@@ -1234,9 +1251,9 @@ export function createDailyFlashPdf(data, date, options = {}) {
       }
     }
 
-    // 10. Micky's sections
+    // 10. Micky's sections — Order Revenue (Tally) and Sales Executive KPI
     if (hasSection('mickys')) {
-      const mickysRows = data.mickys ?? [];
+      const mickysRows = mickysFlashRows(data.mickys);
       renderUnitRevenueHeader("Micky's");
       for (const section of [...new Set(mickysRows.map((row) => row.section))]) {
         kpiTable(`Micky's - ${section}`, mickysRows.filter((row) => row.section === section));
@@ -1275,13 +1292,18 @@ function fnbOutletRows(data) {
     { name: 'Meeting Point', rows: data.hotels ?? [], kpi: 'Meeting Point Revenue', color: '#6f3d74' },
     { name: 'Dali', rows: data.fnb?.Dali ?? [], kpi: 'Gross Sales', color: '#9a5a00' },
     { name: 'Pablo', rows: data.fnb?.Pablo ?? [], kpi: 'Gross Sales', color: '#0f9487' },
-    { name: 'Freakk', rows: data.hotels ?? [], kpi: 'Freakk Revenue', color: colors.red }
+    { name: 'Freakk', rows: data.hotels ?? [], kpi: 'Freakk Revenue', color: colors.red },
+    // CP Amravati's restaurant (StayLink POS revenue). `unit` keeps it apart from
+    // the other hotels' Bougainvillea rows; `keep` holds its place in the chart on
+    // a day the feed reports Rs. 0, so the outlet never silently drops out.
+    { name: 'Bougainvillea Amravati', rows: data.hotels ?? [], unit: 'CP Amravati', kpi: 'Bougainvillea Revenue', color: '#3f6fb5', keep: true }
   ];
   return configs.map((config) => ({
     name: config.name,
     color: config.color,
+    keep: config.keep,
     value: config.rows
-      .filter((row) => row.name === config.kpi)
+      .filter((row) => row.name === config.kpi && (!config.unit || row.unit === config.unit))
       .reduce((sum, row) => sum + numberValue(row.actual), 0)
   })).sort((a, b) => b.value - a.value);
 }

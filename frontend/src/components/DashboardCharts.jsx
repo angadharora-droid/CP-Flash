@@ -36,22 +36,28 @@ const FNB_OUTLETS = [
   { name: 'Pablo',         source: 'fnbPablo', kpi: 'Gross Sales' },
   { name: 'Dali',          source: 'fnbDali',  kpi: 'Gross Sales' },
   { name: 'Meeting Point', source: 'hotels',   kpi: 'Meeting Point Revenue' },
-  { name: 'High Steaks',   source: 'hotels',   kpi: 'High Steaks Revenue' }
+  { name: 'High Steaks',   source: 'hotels',   kpi: 'High Steaks Revenue' },
+  // CP Amravati's restaurant (StayLink POS revenue). `unit` keeps it apart from
+  // the other hotels' Bougainvillea rows; `keep` holds its place in the chart on
+  // a day the feed reports ₹0, so the outlet never silently drops out.
+  { name: 'Bougainvillea Amravati', source: 'hotels', unit: 'CP Amravati', kpi: 'Bougainvillea Revenue', keep: true }
 ];
 
-function outletRows(data, source) {
-  if (source === 'hotels')   return data?.hotels ?? [];
-  if (source === 'fnbPablo') return data?.fnb?.Pablo ?? [];
-  if (source === 'fnbDali')  return data?.fnb?.Dali ?? [];
-  return [];
+export const FNB_OUTLET_NAMES = FNB_OUTLETS.map((outlet) => outlet.name).join(' · ');
+
+function outletRows(data, outlet) {
+  const rows = outlet.source === 'hotels' ? data?.hotels
+    : outlet.source === 'fnbPablo' ? data?.fnb?.Pablo
+      : outlet.source === 'fnbDali' ? data?.fnb?.Dali
+        : [];
+  return (rows ?? []).filter((row) => row.name === outlet.kpi && (!outlet.unit || row.unit === outlet.unit));
 }
 
 export function fnbOutletSales(data) {
   return FNB_OUTLETS.map((outlet) => ({
     name: outlet.name,
-    value: outletRows(data, outlet.source)
-      .filter((row) => row.name === outlet.kpi)
-      .reduce((sum, row) => sum + numberValue(row.actual), 0)
+    keep: outlet.keep,
+    value: outletRows(data, outlet).reduce((sum, row) => sum + numberValue(row.actual), 0)
   }));
 }
 
@@ -59,10 +65,29 @@ export function fnbOutletSalesWeekly(data, period) {
   const weekKpis = period?.kpis?.week ?? {};
   return FNB_OUTLETS.map((outlet) => ({
     name: outlet.name,
-    value: outletRows(data, outlet.source)
-      .filter((row) => row.name === outlet.kpi)
-      .reduce((sum, row) => sum + numberValue(weekKpis[row.id] ?? 0), 0)
+    keep: outlet.keep,
+    value: outletRows(data, outlet).reduce((sum, row) => sum + numberValue(weekKpis[row.id] ?? 0), 0)
   }));
+}
+
+// The outlets to chart, best seller first: those with sales plus the `keep` ones —
+// and none at all on a day nothing sold, so the empty state still shows.
+export function chartedOutlets(outlets) {
+  if (!outlets.some((outlet) => outlet.value > 0)) return [];
+  return outlets.filter((outlet) => outlet.value > 0 || outlet.keep).sort((a, b) => b.value - a.value);
+}
+
+// X-axis tick that breaks a long outlet name ("Bougainvillea Amravati") onto two
+// lines instead of running into its neighbours.
+export function OutletTick({ x, y, payload }) {
+  const name = String(payload?.value ?? '');
+  const split = name.length > 14 ? name.indexOf(' ') : -1;
+  const lines = split > 0 ? [name.slice(0, split), name.slice(split + 1)] : [name];
+  return (
+    <text x={x} y={y + 12} textAnchor="middle" fontSize={axisTick.fontSize} fill={axisTick.fill}>
+      {lines.map((line, index) => <tspan key={line} x={x} dy={index ? 13 : 0}>{line}</tspan>)}
+    </text>
+  );
 }
 
 const sumBy = (rows, key) => rows.reduce((total, row) => total + numberValue(row[key]), 0);
@@ -405,9 +430,7 @@ export default function DashboardCharts({ data, period, weekControls = null, wee
       }))
   ).filter((e) => e.Revenue || e['Est. Net Profit']).sort((a, b) => b.Revenue - a.Revenue);
 
-  const outletSales = (isWeek ? fnbOutletSalesWeekly(data, period) : fnbOutletSales(data))
-    .filter((e) => e.value > 0)
-    .sort((a, b) => b.value - a.value);
+  const outletSales = chartedOutlets(isWeek ? fnbOutletSalesWeekly(data, period) : fnbOutletSales(data));
 
   const revenueShareTotal = revenueShare.reduce((t, e) => t + e.value, 0);
   const outletTotal       = outletSales.reduce((t, e) => t + e.value, 0);
@@ -546,7 +569,7 @@ export default function DashboardCharts({ data, period, weekControls = null, wee
         {/* ── F&B Outlet Sales ── */}
         <ChartBlock
           title="F&B Outlet Sales"
-          subtitle={`Freakk · Pablo · Dali · Meeting Point · High Steaks · ${scopeLabel}`}
+          subtitle={`${FNB_OUTLET_NAMES} · ${scopeLabel}`}
           accentColor={PALETTE[3]}
           className="xl:col-span-2"
           empty={!outletSales.length}
@@ -557,7 +580,7 @@ export default function DashboardCharts({ data, period, weekControls = null, wee
             <BarChart data={outletSales} margin={{ top: 28, right: 8, left: 4, bottom: 8 }} barCategoryGap="8%">
               <BarGradients />
               <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
-              <XAxis dataKey="name" tick={axisTick} interval={0} tickLine={false} axisLine={{ stroke: gridStroke }} />
+              <XAxis dataKey="name" tick={<OutletTick />} height={40} interval={0} tickLine={false} axisLine={{ stroke: gridStroke }} />
               <YAxis tick={axisTick} tickFormatter={moneyCompact} width={62} tickLine={false} axisLine={false} />
               <Tooltip
                 content={<ChartTooltip total={outletTotal} />}

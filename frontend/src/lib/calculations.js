@@ -1,5 +1,7 @@
 export const UNITS = ['CP Nagpur', 'CP NM', 'CP Amravati', 'Pablo', 'Dali', 'Rabbit', 'CP Delivery', "Micky's", 'Purosoul'];
 
+export const HOTEL_UNITS = ['CP Nagpur', 'CP NM', 'CP Amravati'];
+
 // Defaults may be zero, but every unit can carry an editable daily fixed cost.
 export const UNITS_WITHOUT_FIXED_COST = [];
 

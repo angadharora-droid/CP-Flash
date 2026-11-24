@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Sector, Tooltip } from 'recharts';
-import { moneyCompact, numberValue, pnlRows } from '../lib/calculations';
+import { HOTEL_UNITS, moneyCompact, numberValue, pnlRows } from '../lib/calculations';
 
 const PALETTE = ['#A3006A', '#6f3d74', '#9a5a00', '#C2007F', '#ba1a1a', '#3f6fb5', '#b5447a'];
 
@@ -48,10 +48,14 @@ export default function RevenueShareDonut({
 }) {
   const [active, setActive] = useState(-1);
   const rows = pnlRows(data ?? {});
+  // Hotels stay listed at ₹0: they are open every day, so a zero means the feed
+  // reported nothing — worth seeing, where an idle unit is simply left out.
   const revenueShare = rows
     .map((row) => ({ name: row.unit, value: numberValue(row.revenueToday) }))
-    .filter((entry) => entry.value > 0)
+    .filter((entry) => entry.value > 0 || HOTEL_UNITS.includes(entry.name))
     .sort((a, b) => b.value - a.value);
+  // Zero entries sort last, so a slice and its legend line share an index (and colour).
+  const slices = revenueShare.filter((entry) => entry.value > 0);
   const total = revenueShare.reduce((sum, entry) => sum + entry.value, 0);
   const toggle = (i) => setActive((cur) => (cur === i ? -1 : i));
   const isMobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches;
@@ -68,14 +72,14 @@ export default function RevenueShareDonut({
         </div>
       </div>
 
-      {revenueShare.length ? (
+      {slices.length ? (
         <div className="grid gap-4 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(220px,0.6fr)] sm:items-center md:p-5">
           {/* Donut */}
           <div className="relative min-h-[260px]">
             <ResponsiveContainer width="100%" height={280}>
               <PieChart>
                 <Pie
-                  data={revenueShare}
+                  data={slices}
                   dataKey="value"
                   nameKey="name"
                   cx="50%"
@@ -93,7 +97,7 @@ export default function RevenueShareDonut({
                   animationDuration={900}
                   animationEasing="ease-out"
                 >
-                  {revenueShare.map((entry, i) => (
+                  {slices.map((entry, i) => (
                     <Cell
                       key={entry.name}
                       fill={PALETTE[i % PALETTE.length]}

@@ -152,11 +152,13 @@ function DayEndTiles({ report }) {
 }
 
 /**
- * All Day End Report sections as cards. `titlePrefix` labels them on the
- * dashboard ("Micky's: Sales"); `notice` is shown at the top of the first card.
+ * Day End Report sections as cards. `titlePrefix` labels them on the dashboard
+ * ("Micky's: Sales Executive KPI"); `notice` is shown at the top of the first
+ * card. `only` (a title pattern) limits the cards to matching sections and drops
+ * the headline tiles, which summarise the whole mail.
  */
-export default function MickysDayEnd({ report, titlePrefix = '', notice = '' }) {
-  const sections = report?.sections ?? [];
+export default function MickysDayEnd({ report, titlePrefix = '', notice = '', only = null }) {
+  const sections = (report?.sections ?? []).filter((section) => !only || only.test(section.title));
   if (!sections.length) return null;
   return (
     <>
@@ -165,7 +167,7 @@ export default function MickysDayEnd({ report, titlePrefix = '', notice = '' }) 
           {index === 0 ? (
             <>
               <SourceNotice text={notice} />
-              <DayEndTiles report={report} />
+              {only ? null : <DayEndTiles report={report} />}
             </>
           ) : null}
         </DayEndSection>

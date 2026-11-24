@@ -351,8 +351,31 @@ const LEGACY_HOTEL_KPI_NAMES = new Map([
   ['Meeting Point Avg Bill', 'Meeting Point APC']
 ]);
 
-export function normalizeHotelKpiRows(rows) {
-  if (!Array.isArray(rows) || !rows.length) return rows;
+// CP Amravati's StayLink "POS revenue" is its restaurant, Bougainvillea. Until Nov
+// 2026 the importer kept it on a unit-only "POS Revenue" row; fold that into the
+// schema's Bougainvillea Revenue row so older days chart and total like new ones.
+// Not a plain rename: the schema row is normally saved blank alongside the legacy
+// one, so it takes the legacy values instead of winning as an empty duplicate.
+function foldAmravatiPosRevenue(rows) {
+  const isRow = (row, name) => row?.unit === 'CP Amravati' && row?.name === name;
+  const legacy = rows.find((row) => isRow(row, 'POS Revenue'));
+  if (!legacy) return rows;
+  const blank = (value) => String(value ?? '').trim() === '';
+  const current = rows.find((row) => isRow(row, 'Bougainvillea Revenue'));
+  return rows.flatMap((row) => {
+    if (row === legacy) {
+      return current ? [] : [{ ...row, name: 'Bougainvillea Revenue', id: row.id?.replace(/pos-revenue$/, 'bougainvillea-revenue') }];
+    }
+    if (row === current) {
+      return [{ ...row, actual: blank(row.actual) ? legacy.actual : row.actual, mtd: blank(row.mtd) ? legacy.mtd : row.mtd }];
+    }
+    return [row];
+  });
+}
+
+export function normalizeHotelKpiRows(savedRows) {
+  if (!Array.isArray(savedRows) || !savedRows.length) return savedRows;
+  const rows = foldAmravatiPosRevenue(savedRows);
   const keys = new Set(rows.map((row) => `${row?.unit}::${row?.name}`));
   return rows.flatMap((row) => {
     const currentName = LEGACY_HOTEL_KPI_NAMES.get(row?.name);

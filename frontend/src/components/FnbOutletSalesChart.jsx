@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { fnbOutletSales, fnbOutletSalesWeekly } from './DashboardCharts';
+import { chartedOutlets, FNB_OUTLET_NAMES, fnbOutletSales, fnbOutletSalesWeekly, OutletTick } from './DashboardCharts';
 import { moneyCompact } from '../lib/calculations';
 
-const PALETTE = ['#A3006A', '#6f3d74', '#9a5a00', '#C2007F', '#ba1a1a'];
+const PALETTE = ['#A3006A', '#6f3d74', '#9a5a00', '#C2007F', '#ba1a1a', '#3f6fb5'];
 const axisTick = { fontSize: 11, fill: '#7a8f97', fontFamily: 'inherit' };
 const gridStroke = '#e8edf0';
 
@@ -28,9 +28,7 @@ function OutletTooltip({ active, payload, total }) {
 export default function FnbOutletSalesChart({ data, period = null, mode = 'today' }) {
   const [activeChip, setActiveChip] = useState(null);
   const isWeek = mode === 'week';
-  const allRows = (isWeek ? fnbOutletSalesWeekly(data ?? {}, period) : fnbOutletSales(data ?? {}))
-    .filter((entry) => entry.value > 0)
-    .sort((a, b) => b.value - a.value)
+  const allRows = chartedOutlets(isWeek ? fnbOutletSalesWeekly(data ?? {}, period) : fnbOutletSales(data ?? {}))
     .map((entry, index) => ({ ...entry, fill: PALETTE[index % PALETTE.length] }));
   const rows = activeChip ? allRows.filter((r) => r.name === activeChip) : allRows;
   const total = allRows.reduce((sum, entry) => sum + entry.value, 0);
@@ -43,7 +41,7 @@ export default function FnbOutletSalesChart({ data, period = null, mode = 'today
         <div className="min-w-0">
           <h3 className="text-[13px] font-semibold text-on-surface">F&amp;B Outlet Sales</h3>
           <p className="mt-0.5 text-[11px] font-medium text-on-surface-variant/70">
-            Freakk · Pablo · Dali · Meeting Point · High Steaks · {isWeek ? 'week to date' : 'today'}
+            {FNB_OUTLET_NAMES} · {isWeek ? 'week to date' : 'today'}
           </p>
         </div>
       </div>
@@ -81,7 +79,7 @@ export default function FnbOutletSalesChart({ data, period = null, mode = 'today
           <ResponsiveContainer width="100%" height={300}>
             <BarChart data={rows} margin={{ top: 28, right: 8, left: 4, bottom: 8 }} barCategoryGap="14%">
               <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
-              <XAxis dataKey="name" tick={axisTick} interval={0} tickLine={false} axisLine={{ stroke: gridStroke }} />
+              <XAxis dataKey="name" tick={<OutletTick />} height={40} interval={0} tickLine={false} axisLine={{ stroke: gridStroke }} />
               <YAxis tick={axisTick} tickFormatter={moneyCompact} width={62} tickLine={false} axisLine={false} />
               <Tooltip content={<OutletTooltip total={displayTotal} />} cursor={{ fill: 'rgba(163,0,106,0.05)', rx: 4 }} />
               <Bar dataKey="value" name="Sales" radius={[6, 6, 0, 0]} maxBarSize={180}>

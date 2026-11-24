@@ -26,8 +26,8 @@ const IMPORTED_AT_KEY = { 'CP Nagpur': 'importedAt', 'CP NM': 'cpNmImportedAt', 
 // forecast, banquets or market segments).
 const HIDDEN_SECTIONS = { 'CP NM': ['Banquets'], 'CP Amravati': ['Forecast', 'Banquets', 'Market Segments'] };
 // Units whose F&B rows come from a feed with its own outlet names (CP NM's
-// Bougainvillea / In-Room Dining / Laundry, CP Amravati's POS / Services) — show
-// just the rows that carry values, not CP Nagpur's outlet list.
+// Bougainvillea / In-Room Dining / Laundry, CP Amravati's Bougainvillea /
+// Services) — show just the rows that carry values, not CP Nagpur's outlet list.
 const VALUE_ONLY_FNB_UNITS = ['CP NM', 'CP Amravati'];
 
 export default function HotelsPage({ data, date }) {
