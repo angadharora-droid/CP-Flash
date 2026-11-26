@@ -37,9 +37,8 @@ function mickysFlashRows(rows = []) {
 
 // CP Amravati: of the shared schema's F&B outlet rows only its own restaurant
 // applies, and of the Banquets rows only revenue has a source — both show even on
-// a day with no figure. Room Activity is a unit-only section (History And
-// Forecast report), absent on days before that report was mailed.
-const AMRAVATI_SECTIONS = ['Room Revenue & Occupancy', 'Room Activity', 'F&B Outlets', 'Banquets'];
+// a day with no figure.
+const AMRAVATI_SECTIONS = ['Room Revenue & Occupancy', 'F&B Outlets', 'Banquets'];
 const AMRAVATI_SECTION_ROWS = { requireValue: ['F&B Outlets', 'Banquets'], keepRows: ['Bougainvillea Revenue', 'Revenue Today'] };
 
 function stripToday(name) {
@@ -1109,7 +1108,7 @@ export function createDailyFlashPdf(data, date, options = {}) {
     }
 
     // 5b. CP Amravati (the hotel's night-audit mails): Room Revenue & Occupancy →
-    //     Room Activity → F&B Outlets → Banquets. Always rendered, like the other
+    //     F&B Outlets → Banquets. Always rendered, like the other
     //     hotels — blank until the day's mail lands.
     if (hasSection('hotels')) {
       renderUnitRevenueHeader('CP Amravati');
@@ -1206,8 +1205,8 @@ export function createDailyFlashPdf(data, date, options = {}) {
       }
     }
 
-    // 5b. CP Amravati: Room Revenue & Occupancy → Room Activity → F&B Outlets →
-    //     Banquets (no occupancy-mix feed)
+    // 5b. CP Amravati: Room Revenue & Occupancy → F&B Outlets → Banquets (no
+    //     occupancy-mix feed)
     if (hasSection('hotels')) {
       renderUnitRevenueHeader('CP Amravati');
       renderHotelSections('CP Amravati', AMRAVATI_SECTIONS, AMRAVATI_SECTION_ROWS);

@@ -23,8 +23,9 @@ const HOTEL_LABELS = { 'CP NM': 'CP Navi Mumbai' };
 const IMPORTED_AT_KEY = { 'CP Nagpur': 'importedAt', 'CP NM': 'cpNmImportedAt', 'CP Amravati': 'cpAmravatiImportedAt' };
 // The shared schema seeds every unit with every section; hide the ones a unit's
 // feed never fills (CP NM has no banquets; CP Amravati's reports carry no forward
-// forecast or market-segment split — its FIT/group rooms are under Room Activity).
-const HIDDEN_SECTIONS = { 'CP NM': ['Banquets'], 'CP Amravati': ['Forecast', 'Market Segments'] };
+// forecast or market-segment split). CP Amravati's "Room Activity" rows (check-ins,
+// FIT/group…) were saved for 25 Nov 2026 before that section was dropped on request.
+const HIDDEN_SECTIONS = { 'CP NM': ['Banquets'], 'CP Amravati': ['Forecast', 'Market Segments', 'Room Activity'] };
 // Sections whose rows come from a feed with its own line names (CP NM's
 // Bougainvillea / In-Room Dining / Laundry, CP Amravati's Bougainvillea and
 // banquet revenue only) — show just the rows that carry values, not CP Nagpur's

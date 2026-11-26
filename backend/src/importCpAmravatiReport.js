@@ -19,9 +19,11 @@ import { readDaily, writeDaily } from './dailyStore.js';
 //   Detail of Night Audit Report
 //       → the same revenue lines, plus collections by payment mode → settlement.
 //   History And Forecast Report
-//       → Room Activity: check-ins, check-outs, FIT vs group rooms, cancellations,
-//         no-shows. Mailed for the business day only (From = To), so it carries no
-//         forward forecast rows; the Forecast section stays hidden for this unit.
+//       → check-ins, check-outs, FIT vs group rooms, cancellations and no-shows in
+//         the import notes (a "Room Activity" section was dropped from the flash on
+//         request, 26 Nov 2026); room figures for days without an MIS summary
+//         (backfills). Mailed for the business day only (From = To), so it carries
+//         no forward forecast rows; the Forecast section stays hidden for this unit.
 //   Summary of Night Audit Report, Revenue Analysis Report (room-type split),
 //   Guest Status Report (guest list)
 //       → totals kept in the import notes; the PDFs are saved for preview.
@@ -62,7 +64,6 @@ export function amravatiReportKind(text) {
 }
 
 const ROOM_SECTION = 'Room Revenue & Occupancy';
-const ACTIVITY_SECTION = 'Room Activity';
 const FNB_SECTION = 'F&B Outlets';
 const BANQUET_SECTION = 'Banquets';
 
@@ -545,12 +546,6 @@ const AMRAVATI_REVENUE_ROWS = ['Room Revenue', 'Bougainvillea Revenue', 'Contine
 async function fileHistoryDay(day, file, outDate, when) {
   const data = await loadDay(day.date);
   const one = (value) => ({ day: value });
-  setUnitKpi(data, ACTIVITY_SECTION, 'Check-in Rooms', one(day.arrivals));
-  setUnitKpi(data, ACTIVITY_SECTION, 'Check-out Rooms', one(day.departures));
-  setUnitKpi(data, ACTIVITY_SECTION, 'Group Rooms', one(day.group));
-  setUnitKpi(data, ACTIVITY_SECTION, 'FIT Rooms', one(day.fit));
-  setUnitKpi(data, ACTIVITY_SECTION, 'Cancelled Rooms', one(day.cancelled), 'max');
-  setUnitKpi(data, ACTIVITY_SECTION, 'No-show Rooms', one(day.noShow), 'max');
 
   // Without the MIS summary (a backfilled day) the room figures come from here.
   // This report has no MTD column; the day's MIS summary, once mailed, adds it.
