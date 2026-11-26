@@ -10,7 +10,7 @@ const SHEET_URLS = {
 const UNIT_REVENUE_META = {
   'CP Nagpur': { title: 'Centre Point Nagpur', source: 'IDS (CP Nagpur)' },
   'CP NM': { title: 'Centre Point Navi Mumbai', source: 'Hotelogix (CP Navi Mumbai)' },
-  'CP Amravati': { title: 'Centre Point Amravati', source: 'StayLink (CP Amravati)' },
+  'CP Amravati': { title: 'Centre Point Amravati', source: 'Night audit mails (CP Amravati)' },
   Pablo: { title: 'Pablo', source: 'Petpooja (Pablo)' },
   Dali: { title: 'Dali', source: 'Petpooja (Dali)' },
   Rabbit: { title: 'Rabbit', source: 'Petpooja (Rabbit)' },
@@ -35,9 +35,12 @@ function mickysFlashRows(rows = []) {
   return rows.filter((row) => !MICKYS_DAY_END_MONEY_ROWS.has(row.name));
 }
 
-// CP Amravati's F&B Outlets: of the shared schema's outlet rows only its own
-// restaurant applies, and that one shows even on a day with no figure.
-const AMRAVATI_FNB_ROWS = { requireValue: ['F&B Outlets'], keepRows: ['Bougainvillea Revenue'] };
+// CP Amravati: of the shared schema's F&B outlet rows only its own restaurant
+// applies, and of the Banquets rows only revenue has a source — both show even on
+// a day with no figure. Room Activity is a unit-only section (History And
+// Forecast report), absent on days before that report was mailed.
+const AMRAVATI_SECTIONS = ['Room Revenue & Occupancy', 'Room Activity', 'F&B Outlets', 'Banquets'];
+const AMRAVATI_SECTION_ROWS = { requireValue: ['F&B Outlets', 'Banquets'], keepRows: ['Bougainvillea Revenue', 'Revenue Today'] };
 
 function stripToday(name) {
   return String(name ?? '').replace(/\s*\btoday\b\s*$/i, '').trim();
@@ -1105,11 +1108,12 @@ export function createDailyFlashPdf(data, date, options = {}) {
       renderHotelSections('CP NM', ['Room Revenue & Occupancy', 'Forecast', 'F&B Outlets'], { requireValue: ['F&B Outlets'] });
     }
 
-    // 5b. CP Amravati (StayLink night audit): Room Revenue & Occupancy → F&B Outlets.
-    //     Always rendered, like the other hotels — blank until the day's mail lands.
+    // 5b. CP Amravati (the hotel's night-audit mails): Room Revenue & Occupancy →
+    //     Room Activity → F&B Outlets → Banquets. Always rendered, like the other
+    //     hotels — blank until the day's mail lands.
     if (hasSection('hotels')) {
       renderUnitRevenueHeader('CP Amravati');
-      renderHotelSections('CP Amravati', ['Room Revenue & Occupancy', 'F&B Outlets'], AMRAVATI_FNB_ROWS);
+      renderHotelSections('CP Amravati', AMRAVATI_SECTIONS, AMRAVATI_SECTION_ROWS);
     }
 
     // 6. F&B Outlet Sales column chart
@@ -1202,10 +1206,11 @@ export function createDailyFlashPdf(data, date, options = {}) {
       }
     }
 
-    // 5b. CP Amravati: Room Revenue & Occupancy → F&B Outlets (no occupancy-mix feed)
+    // 5b. CP Amravati: Room Revenue & Occupancy → Room Activity → F&B Outlets →
+    //     Banquets (no occupancy-mix feed)
     if (hasSection('hotels')) {
       renderUnitRevenueHeader('CP Amravati');
-      renderHotelSections('CP Amravati', ['Room Revenue & Occupancy', 'F&B Outlets'], AMRAVATI_FNB_ROWS);
+      renderHotelSections('CP Amravati', AMRAVATI_SECTIONS, AMRAVATI_SECTION_ROWS);
     }
 
     // 6. F&B Outlet Sales column chart
@@ -1293,7 +1298,7 @@ function fnbOutletRows(data) {
     { name: 'Dali', rows: data.fnb?.Dali ?? [], kpi: 'Gross Sales', color: '#9a5a00' },
     { name: 'Pablo', rows: data.fnb?.Pablo ?? [], kpi: 'Gross Sales', color: '#0f9487' },
     { name: 'Freakk', rows: data.hotels ?? [], kpi: 'Freakk Revenue', color: colors.red },
-    // CP Amravati's restaurant (StayLink POS revenue). `unit` keeps it apart from
+    // CP Amravati's restaurant (Bougainvillea Food in the night audit). `unit` keeps it apart from
     // the other hotels' Bougainvillea rows; `keep` holds its place in the chart on
     // a day the feed reports Rs. 0, so the outlet never silently drops out.
     { name: 'Bougainvillea Amravati', rows: data.hotels ?? [], unit: 'CP Amravati', kpi: 'Bougainvillea Revenue', color: '#3f6fb5', keep: true }

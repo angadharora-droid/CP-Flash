@@ -37,7 +37,7 @@ const FNB_OUTLETS = [
   { name: 'Dali',          source: 'fnbDali',  kpi: 'Gross Sales' },
   { name: 'Meeting Point', source: 'hotels',   kpi: 'Meeting Point Revenue' },
   { name: 'High Steaks',   source: 'hotels',   kpi: 'High Steaks Revenue' },
-  // CP Amravati's restaurant (StayLink POS revenue). `unit` keeps it apart from
+  // CP Amravati's restaurant (Bougainvillea Food in the night audit). `unit` keeps it apart from
   // the other hotels' Bougainvillea rows; `keep` holds its place in the chart on
   // a day the feed reports ₹0, so the outlet never silently drops out.
   { name: 'Bougainvillea Amravati', source: 'hotels', unit: 'CP Amravati', kpi: 'Bougainvillea Revenue', keep: true }

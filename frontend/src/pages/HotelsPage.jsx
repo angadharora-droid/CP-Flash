@@ -22,13 +22,14 @@ const HOTEL_UNITS = ['CP Nagpur', 'CP NM', 'CP Amravati'];
 const HOTEL_LABELS = { 'CP NM': 'CP Navi Mumbai' };
 const IMPORTED_AT_KEY = { 'CP Nagpur': 'importedAt', 'CP NM': 'cpNmImportedAt', 'CP Amravati': 'cpAmravatiImportedAt' };
 // The shared schema seeds every unit with every section; hide the ones a unit's
-// feed never fills (CP NM has no banquets; StayLink at CP Amravati reports no
-// forecast, banquets or market segments).
-const HIDDEN_SECTIONS = { 'CP NM': ['Banquets'], 'CP Amravati': ['Forecast', 'Banquets', 'Market Segments'] };
-// Units whose F&B rows come from a feed with its own outlet names (CP NM's
-// Bougainvillea / In-Room Dining / Laundry, CP Amravati's Bougainvillea /
-// Services) — show just the rows that carry values, not CP Nagpur's outlet list.
-const VALUE_ONLY_FNB_UNITS = ['CP NM', 'CP Amravati'];
+// feed never fills (CP NM has no banquets; CP Amravati's reports carry no forward
+// forecast or market-segment split — its FIT/group rooms are under Room Activity).
+const HIDDEN_SECTIONS = { 'CP NM': ['Banquets'], 'CP Amravati': ['Forecast', 'Market Segments'] };
+// Sections whose rows come from a feed with its own line names (CP NM's
+// Bougainvillea / In-Room Dining / Laundry, CP Amravati's Bougainvillea and
+// banquet revenue only) — show just the rows that carry values, not CP Nagpur's
+// outlet list or banquet function counts.
+const VALUE_ONLY_SECTIONS = { 'CP NM': ['F&B Outlets'], 'CP Amravati': ['F&B Outlets', 'Banquets'] };
 
 export default function HotelsPage({ data, date }) {
   const [hotelUnit, setHotelUnit] = useState('CP Nagpur');
@@ -36,7 +37,7 @@ export default function HotelsPage({ data, date }) {
   const hidden = HIDDEN_SECTIONS[hotelUnit] ?? [];
   const sectionRows = (section) => {
     const list = rows.filter((row) => row.section === section);
-    if (VALUE_ONLY_FNB_UNITS.includes(hotelUnit) && section === 'F&B Outlets') {
+    if ((VALUE_ONLY_SECTIONS[hotelUnit] ?? []).includes(section)) {
       return list.filter((row) => [row.actual, row.mtd, row.ytd].some((v) => String(v ?? '').trim() !== ''));
     }
     return list;

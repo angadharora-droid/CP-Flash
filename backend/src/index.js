@@ -431,9 +431,10 @@ function derivePnlRows(data) {
   const revenueByUnit = {
     'CP Nagpur': () => sumKpiValues(data.hotels, 'CP Nagpur', ['Room Revenue', 'Meeting Point Revenue', 'Freakk Revenue', 'Bougainvillea Revenue', 'High Steaks Revenue', 'In-Room Dining Revenue', 'Revenue Today']),
     'CP NM': () => sumKpiValues(data.hotels, 'CP NM', ['Room Revenue', 'Meeting Point Revenue', 'Freakk Revenue', 'Bougainvillea Revenue', 'High Steaks Revenue', 'In-Room Dining Revenue', 'Revenue Today']),
-    // StayLink night audit: rooms + POS (the Bougainvillea restaurant) + services
-    // (the importer writes the total directly; this is the fallback).
-    'CP Amravati': () => sumKpiValues(data.hotels, 'CP Amravati', ['Room Revenue', 'Bougainvillea Revenue', 'Services Revenue']),
+    // Rooms + Bougainvillea (the restaurant) + any other F&B line + banquets (the
+    // importer writes the night audit's total directly; this is the fallback).
+    // Services Revenue is the StayLink-era row, kept for days that PMS filed.
+    'CP Amravati': () => sumKpiValues(data.hotels, 'CP Amravati', ['Room Revenue', 'Bougainvillea Revenue', 'Continental Plan Revenue', 'Modified American Plan Revenue', 'Services Revenue', 'Revenue Today']),
     Pablo: () => firstKpiValue(data.fnb?.Pablo, 'Pablo', ['Gross Sales']),
     Dali: () => firstKpiValue(data.fnb?.Dali, 'Dali', ['Gross Sales']),
     Rabbit: () => firstKpiValue(data.rabbits, 'Rabbit', ['Total Revenue']),

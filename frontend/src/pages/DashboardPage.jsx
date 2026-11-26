@@ -75,7 +75,7 @@ const EMPTY_WEEK_ENTRY = { revenue: 0, purchases: 0, gp: 0, netProfit: 0, days: 
 const UNIT_REVENUE_META = {
   'CP Nagpur': { title: 'Centre Point Nagpur', source: 'IDS (CP Nagpur)' },
   'CP NM': { title: 'Centre Point Navi Mumbai', source: 'Hotelogix (CP Navi Mumbai)' },
-  'CP Amravati': { title: 'Centre Point Amravati', source: 'StayLink (CP Amravati)' },
+  'CP Amravati': { title: 'Centre Point Amravati', source: 'Night audit mails (CP Amravati)' },
   Pablo: { title: 'Pablo', source: 'Petpooja (Pablo)' },
   Dali: { title: 'Dali', source: 'Petpooja (Dali)' },
   Rabbit: { title: 'Rabbit', source: 'Petpooja (Rabbit)' },
@@ -370,6 +370,16 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
   const isAmravatiFnbRow = (row) => row.unit === 'CP Amravati' && row.section === 'F&B Outlets'
     && (row.name === 'Bougainvillea Revenue' || String(row.actual ?? '').trim() !== '');
   const cpAmravatiFnbRows = (data?.hotels ?? []).filter(isAmravatiFnbRow);
+  // Check-ins/outs, FIT vs group, cancellations (History And Forecast report) —
+  // a CP Amravati-only section, absent on days before that report was mailed.
+  const cpAmravatiActivityRows = (data?.hotels ?? []).filter(
+    (row) => row.unit === 'CP Amravati' && row.section === 'Room Activity'
+  );
+  // Of the shared Banquets rows only revenue has a source here (no function or
+  // cover counts in the hotel's reports).
+  const isAmravatiBanquetRow = (row) => row.unit === 'CP Amravati' && row.section === 'Banquets'
+    && (row.name === 'Revenue Today' || String(row.actual ?? '').trim() !== '');
+  const cpAmravatiBanquetRows = (data?.hotels ?? []).filter(isAmravatiBanquetRow);
   const mickysRows = mickysFlashRows(data?.mickys ?? []);
   const mickysLeadRows = mickysRows.filter((row) => row.section === 'Leads Pipeline');
   const mickysOrderRevenueRows = mickysRows.filter((row) => row.section === 'Orders & Revenue');
@@ -441,6 +451,8 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
   const weekCpNmRoomRows = buildWeeklyRows('CP NM', 'Room Revenue & Occupancy');
   const weekCpAmravatiRoomRows = buildWeeklyRows('CP Amravati', 'Room Revenue & Occupancy');
   const weekCpAmravatiFnbRows = buildWeeklyRows('CP Amravati', 'F&B Outlets', cpAmravatiFnbRows.map((row) => row.name));
+  const weekCpAmravatiActivityRows = buildWeeklyRows('CP Amravati', 'Room Activity');
+  const weekCpAmravatiBanquetRows = buildWeeklyRows('CP Amravati', 'Banquets', cpAmravatiBanquetRows.map((row) => row.name));
   const weekCpnMix = activeWeekPeriod?.occupancyMix?.['CP Nagpur'];
   const weekCpNmMix = activeWeekPeriod?.occupancyMix?.['CP NM'];
   const weeklyPnlData = useMemo(() => buildWeeklyPnlData(data, activeWeekPeriod), [activeWeekPeriod, data]);
@@ -639,6 +651,17 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
           >
             <KpiTable rows={cpAmravatiRoomRevenueRows} />
           </SectionCard>
+          {cpAmravatiActivityRows.length ? (
+            <SectionCard
+              title="CP Amravati: Room Activity"
+              subtitle={`${cpAmravatiActivityRows.length} KPI${cpAmravatiActivityRows.length === 1 ? '' : 's'}`}
+              icon={SECTION_ICONS.hotel}
+              tone="teal"
+              defaultOpen
+            >
+              <KpiTable rows={cpAmravatiActivityRows} />
+            </SectionCard>
+          ) : null}
           <SectionCard
             title="CP Amravati: F&B Outlets"
             subtitle={`${cpAmravatiFnbRows.length} KPI${cpAmravatiFnbRows.length === 1 ? '' : 's'}`}
@@ -647,6 +670,15 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
             defaultOpen
           >
             <KpiTable rows={cpAmravatiFnbRows} />
+          </SectionCard>
+          <SectionCard
+            title="CP Amravati: Banquets"
+            subtitle={`${cpAmravatiBanquetRows.length} KPI${cpAmravatiBanquetRows.length === 1 ? '' : 's'}`}
+            icon={SECTION_ICONS.banquet}
+            tone="amber"
+            defaultOpen
+          >
+            <KpiTable rows={cpAmravatiBanquetRows} />
           </SectionCard>
           <div id="daily-fnb" className="scroll-mt-24">
             <FnbOutletSalesChart data={data} />
@@ -913,8 +945,16 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
           <SectionCard title="CP Amravati: Room Revenue & Occupancy" subtitle="Week-to-date hotel KPIs" icon={SECTION_ICONS.hotel} tone="teal" defaultOpen>
             <WeeklyKpiTable rows={weekCpAmravatiRoomRows} />
           </SectionCard>
+          {weekCpAmravatiActivityRows.length ? (
+            <SectionCard title="CP Amravati: Room Activity" subtitle="Week-to-date check-ins, check-outs and room mix" icon={SECTION_ICONS.hotel} tone="teal" defaultOpen>
+              <WeeklyKpiTable rows={weekCpAmravatiActivityRows} />
+            </SectionCard>
+          ) : null}
           <SectionCard title="CP Amravati: F&B Outlets" subtitle="Week-to-date outlet KPIs" icon={SECTION_ICONS.restaurant} tone="teal" defaultOpen>
             <WeeklyKpiTable rows={weekCpAmravatiFnbRows} />
+          </SectionCard>
+          <SectionCard title="CP Amravati: Banquets" subtitle="Week-to-date banquet KPIs" icon={SECTION_ICONS.banquet} tone="amber" defaultOpen>
+            <WeeklyKpiTable rows={weekCpAmravatiBanquetRows} />
           </SectionCard>
           <div id="weekly-fnb" className="scroll-mt-24">
             <FnbOutletSalesChart data={data} period={activeWeekPeriod} mode="week" />

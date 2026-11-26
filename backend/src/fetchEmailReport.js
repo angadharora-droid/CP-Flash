@@ -13,7 +13,9 @@
  *   "Hotel Centre Point … Vijan Motors …"        → importCpNmManagerFlash  (Manager_Flash_Report_* XLS)
  *     (same email, bundled)                      → importCpNmHistForecast  (History_and_Forecast_* XLS)
  *   "Market Segment Report" (account.navimumbai@cpgh.in) → importCpNmMarketSegment (Market Analysis Comparison XLSX)
- *   "Report E-Mail Service : …" (foodpos@staylink.in)  → importCpAmravatiNightAudit (Room Revenue_CENTRE POINT AMRAVATI_* PDF)
+ *   "Summary of Revenue Report", "Detail of Night Audit Report", "History And Forecast Report",
+ *   "Summary of Night Audit Report", "Revenue Analysis Report", "Guest Status Report"
+ *     (info.amravati@cpgh.in, one PDF per mail)       → importCpAmravatiReport
  *   "Micky’s Day End Report — DD Mon YYYY" (sales@mickys.in) → importMickysDayEndReport (HTML body, no attachment)
  *
  * After email processing, fetches bank positions from Google Sheets.
@@ -44,7 +46,7 @@ import { importMickysDayEndReport } from './importMickysDayEndReport.js';
 import { importCiferonReport } from './importCiferonReport.js';
 import { attachReportPreviews } from './attachmentPreview.js';
 import { importCpNmManagerFlash, importCpNmHistForecast, importCpNmPayType, importCpNmMarketSegment } from './importCpNmReport.js';
-import { importCpAmravatiNightAudit } from './importCpAmravatiReport.js';
+import { importCpAmravatiReport, amravatiReportKind, amravatiPrintedDate, AMRAVATI_REPORTS, CP_AMRAVATI_IMPORT_VERSION } from './importCpAmravatiReport.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ATTACH_DIR = path.resolve(__dirname, '..', 'data', 'attachments');
@@ -388,6 +390,40 @@ function findAttachmentByName(parsed, pattern) {
   return parsed.attachments?.find((a) => pattern.test(a.filename ?? ''));
 }
 
+// Mail from the Amravati hotel itself (info.amravati@cpgh.in, "CENTRE POINT AMRAVATI").
+function isAmravatiMail(parsed) {
+  return /amravati/i.test(messageText(parsed));
+}
+
+// The PDF of one Amravati report (`kind` of AMRAVATI_REPORTS), named by the file
+// ("Detail-of-Night-Audit-Report.pdf") or, for a lone PDF whose name says nothing,
+// by the subject.
+function amravatiAttachment(parsed, kind) {
+  if (!isAmravatiMail(parsed)) return null;
+  const pdfs = (parsed.attachments ?? []).filter((a) => /\.pdf$/i.test(a.filename ?? ''));
+  const named = pdfs.find((a) => amravatiReportKind(a.filename) === kind);
+  if (named) return named;
+  const lone = pdfs.length === 1 && !amravatiReportKind(pdfs[0].filename) ? pdfs[0] : null;
+  return lone && amravatiReportKind(parsed.subject) === kind ? lone : null;
+}
+
+// The business date an Amravati report mail covers: the date printed in its PDF
+// once the mail is downloaded, else (headers only) the sent date − 1. Backfills
+// of earlier days are mailed on a later day, so the sent date alone misfiles them
+// — and dedupes them away against the day already imported.
+async function amravatiMailDate(parsed, runDate, kind) {
+  const att = amravatiAttachment(parsed, kind);
+  if (att?.content) {
+    try {
+      const printed = clampBusinessDate(await amravatiPrintedDate(att.content), runDate);
+      if (printed) return printed;
+    } catch {
+      // Unreadable PDF — the import itself reports the error.
+    }
+  }
+  return sentDateMinusOne(parsed, runDate) ?? runDate;
+}
+
 function logAttachments(parsed) {
   const all = parsed.attachments ?? [];
   if (!all.length) {
@@ -429,7 +465,10 @@ const HANDLERS = [
     name: 'Night Audit (CP Nagpur)',
     importSourceKey: 'importedAt',
     // Automated by IDS, always on schedule — file under the run date.
-    matches: (s, parsed) => subjectContains(s, 'night audit') && /nagpur|centre point|hcp/i.test(messageText(parsed)),
+    // "Centre Point" also matches the Amravati hotel's own "Detail of / Summary of
+    // Night Audit Report" mails (CENTRE POINT AMRAVATI), which have handlers below.
+    matches: (s, parsed) => subjectContains(s, 'night audit') && /nagpur|centre point|hcp/i.test(messageText(parsed))
+      && !isAmravatiMail(parsed),
     run: async (parsed, date) => {
       const att = findSpreadsheet(parsed);
       if (!att) { logAttachments(parsed); throw new Error('No spreadsheet attachment'); }
@@ -443,7 +482,8 @@ const HANDLERS = [
     importSourceKey: 'occupancyImportedAt',
     // Automated by IDS, always on schedule — file under the run date.
     // actual subject has typo: "Occupency"
-    matches: (s, parsed) => (subjectContains(s, 'occupancy analysis') || subjectContains(s, 'occupency analysis')) && /nagpur|centre point|hcp/i.test(messageText(parsed)),
+    matches: (s, parsed) => (subjectContains(s, 'occupancy analysis') || subjectContains(s, 'occupency analysis'))
+      && /nagpur|centre point|hcp/i.test(messageText(parsed)) && !isAmravatiMail(parsed),
     run: async (parsed, date) => {
       const att = findSpreadsheet(parsed);
       if (!att) { logAttachments(parsed); throw new Error('No spreadsheet attachment'); }
@@ -743,40 +783,33 @@ const HANDLERS = [
       return importCpNmMarketSegment(filePath, date);
     }
   },
-  // ── CP Amravati (Centre Point Amravati — StayLink PMS) ─────────────────────
-  {
-    // StayLink's scheduled "Report E-Mail Service : M/D/YYYY hh:mm AM/PM ( Report )"
-    // mail from foodpos@staylink.in attaches three PDFs named
-    // "<Report>_CENTRE POINT AMRAVATI_<yyyymmdd>_<hhmmss>.pdf". Only "Room Revenue_…"
-    // (the Night Audit Report) carries figures; "House report_…" and "Monthly Room
-    // Occupancy Report_…" are saved alongside it for preview.
-    // The window the report covers ends at the print time (e.g. Wed 01:00 PM → Thu
-    // 01:12 PM), so a mail sent on day R reports the night of R−1: anchor on the
-    // sent date − 1 like the other morning-after feeds. Several mails for one day
-    // (the PMS re-sends on schedule edits) file under the same date; the newest is
-    // processed first and the older ones are deduped away.
-    name: 'CP Amravati Night Audit (StayLink)',
-    importSourceKey: 'cpAmravatiImportedAt',
-    businessDate: (parsed, runDate) => sentDateMinusOne(parsed, runDate) ?? runDate,
-    matches: (s, parsed) => /amravati/i.test(messageText(parsed))
-      && (/staylink\.in/i.test(messageText(parsed)) || subjectContains(s, 'report e-mail service'))
-      && !!findAttachmentByName(parsed, /Room[\s_-]?Revenue/i),
+  // ── CP Amravati (Centre Point Amravati — the hotel's PMS, from Nov 2026) ───
+  // info.amravati@cpgh.in ("CENTRE POINT AMRAVATI") mails each night-audit report
+  // on its own, subject = report name, one PDF named after it, the morning after
+  // the business day. Once downloaded, a mail is dated by the date printed in its
+  // PDF (amravatiMailDate), so reports the hotel resends for earlier days file
+  // under their own day; from headers alone it is the sent date − 1. `bundled`
+  // lets a mail carrying several of the PDFs feed every matching handler. Replaced the
+  // StayLink "Report E-Mail Service" mail (foodpos@staylink.in), whose handler was
+  // retired when the hotel left that PMS (see importCpAmravatiReport.js).
+  ...Object.entries(AMRAVATI_REPORTS).map(([kind, report]) => ({
+    name: `CP Amravati ${report.label}`,
+    importSourceKey: `${report.prefix}ImportedAt`,
+    importVersion: CP_AMRAVATI_IMPORT_VERSION,
+    bundled: true,
+    newestWins: true,
+    businessDate: (parsed, runDate) => amravatiMailDate(parsed, runDate, kind),
+    matches: (s, parsed) => !!amravatiAttachment(parsed, kind),
     run: async (parsed, date) => {
-      const att = findAttachmentByName(parsed, /Room[\s_-]?Revenue/i);
-      if (!att) { logAttachments(parsed); throw new Error('No Room Revenue (Night Audit) attachment'); }
+      const att = amravatiAttachment(parsed, kind);
+      if (!att) { logAttachments(parsed); throw new Error(`No ${report.label} attachment`); }
       log(`  File: "${att.filename}" (${att.size}B)`);
-      const filePath = await saveAttachment(att, 'cpamravati-night-audit', date);
-      const extraFiles = {};
-      for (const [key, pattern] of [
-        ['cpAmravatiHouseFile', /House[\s_-]?report/i],
-        ['cpAmravatiOccupancyFile', /Monthly[\s_-]?Room[\s_-]?Occupancy/i]
-      ]) {
-        const extra = findAttachmentByName(parsed, pattern);
-        if (extra) extraFiles[key] = path.basename(await saveAttachment(extra, key, date));
-      }
-      return importCpAmravatiNightAudit(filePath, date, { extraFiles });
+      // Every day's file has the same name, so date it — Source Control and the
+      // report previews tell the days apart by file name.
+      const filePath = await saveAttachment({ ...att, filename: `CP Amravati ${date} ${att.filename}` }, `cpamravati-${kind}`, date);
+      return importCpAmravatiReport(filePath, date, kind);
     }
-  },
+  })),
   {
     name: 'Purosoul Daily Sales Report',
     importSourceKey: 'purosoulSalesImportedAt',
@@ -854,8 +887,10 @@ async function processMessage(parsed, date, existingData, touchedDates, reproces
 // full bundle, then an EVENT-only and three OCC-only resends). Mail is processed
 // newest-first, but content-dated handlers (and backdated ones on a reprocess) never
 // dedupe, so the OLDEST copy for a date used to overwrite the correction. Within one
-// run, the newest HCP mail for a given handler + business date wins.
-const hcpFiledThisRun = new Set();
+// run, the newest HCP mail for a given handler + business date wins. Handlers
+// flagged `newestWins` (CP Amravati's per-report mails, which get resent for
+// earlier days) follow the same rule.
+const filedThisRun = new Set();
 
 // Records when the mail behind an import was sent, next to the handler's *ImportedAt —
 // which every forced run re-stamps — so Report Arrivals can show when a report came in.
@@ -940,7 +975,11 @@ async function importedFromThisMail(handler, header, targetDate) {
 
 // Whether processMessage would run any handler on this mail, decided from its headers.
 // HCP mail is always fetched: an undated one takes its business date from the
-// attachment contents (resolveHcpMailDate), which headers can't show.
+// attachment contents (resolveHcpMailDate), which headers can't show. So is a recent
+// CP Amravati report mail (`newestWins`): it may be a resend of an earlier day, whose
+// date only the PDF shows — the scheduler stops at 2 PM, so an afternoon resend is
+// first seen the next day. runHandler then dedupes it on the printed date.
+const NEWEST_WINS_FETCH_DAYS = 1;
 async function needsDownload(header, runDate, existingData, reprocess) {
   const subject = header.subject || '';
   const primary = HANDLERS.find((h) => h.matches(subject, header));
@@ -949,6 +988,7 @@ async function needsDownload(header, runDate, existingData, reprocess) {
   const seen = {};
   for (const handler of handlers) {
     if (handler.hcpBundle) return true;
+    if (handler.newestWins && (emailIstDate(header) ?? '') >= istIso(-NEWEST_WINS_FETCH_DAYS)) return true;
     const targetDate = await handlerTargetDate(handler, header, runDate);
     if (await alreadyImportedReason(handler, header, targetDate, existingData, runDate, reprocess)) continue;
     const importedAt = await importedFromThisMail(handler, header, targetDate);
@@ -969,18 +1009,24 @@ async function runHandler(handler, parsed, date, existingData, touchedDates, run
     log(`  Business date: ${targetDate} (run date ${runDate}).`);
   }
 
-  const isHcpBundle = Boolean(handler.hcpBundle);
-  if (isHcpBundle && hcpFiledThisRun.has(`${handler.name}|${targetDate}`)) {
+  const newestWins = Boolean(handler.hcpBundle || handler.newestWins);
+  if (newestWins && filedThisRun.has(`${handler.name}|${targetDate}`)) {
     log(`  A newer mail already filed this for ${targetDate} — skipping the older copy.`);
     return;
   }
 
-  const skipReason = await alreadyImportedReason(handler, parsed, targetDate, existingData, runDate, reprocess);
+  // `newestWins` mails dedupe on the mail itself, against the date it covers: skip it
+  // only when this mail or a newer one already filed that day. The run-date checks in
+  // alreadyImportedReason would drop a resend of an earlier day (it has the same
+  // subject as the day's own mail) and never let a later correction through.
+  const skipReason = handler.newestWins
+    ? ((await importedFromThisMail(handler, parsed, targetDate)) && `Already filed for ${targetDate} from this mail or a newer one — skipping.`)
+    : await alreadyImportedReason(handler, parsed, targetDate, existingData, runDate, reprocess);
   if (skipReason) {
     log(`  ${skipReason}`);
     return;
   }
-  if (handler.importSourceKey && !handler.validatesDate && targetDate === runDate
+  if (handler.importSourceKey && !handler.validatesDate && !handler.newestWins && targetDate === runDate
     && existingData?.importSource?.[handler.importSourceKey]) {
     const existingFile = existingData.importSource[handler.importSourceKey.replace(/ImportedAt$/, 'File')] ?? '';
     log(`  Re-importing because saved file "${existingFile}" does not match ${handler.name}.`);
@@ -998,9 +1044,9 @@ async function runHandler(handler, parsed, date, existingData, touchedDates, run
       touchedDates?.add(targetDate);
       touchedDates?.add(filedDate);
       await stampReceivedAt(filedDate, handler.importSourceKey, parsed);
-      if (isHcpBundle) {
-        hcpFiledThisRun.add(`${handler.name}|${targetDate}`);
-        hcpFiledThisRun.add(`${handler.name}|${filedDate}`);
+      if (newestWins) {
+        filedThisRun.add(`${handler.name}|${targetDate}`);
+        filedThisRun.add(`${handler.name}|${filedDate}`);
       }
       // Multi-day reports (monthly Tally invoices) return every date they wrote;
       // sync those as well, not just the focus date.

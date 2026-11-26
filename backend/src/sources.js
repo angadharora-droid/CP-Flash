@@ -178,9 +178,10 @@ export const dailySources = [
     cadence: 'Daily'
   },
   {
-    // StayLink PMS "Report E-Mail Service" mail (foodpos@staylink.in): the Night
-    // Audit PDF ("Room Revenue_CENTRE POINT AMRAVATI_*") is parsed; the House
-    // report and Monthly Room Occupancy PDFs from the same mail are kept for preview.
+    // The hotel's own night-audit mails (info.amravati@cpgh.in), one PDF each — see
+    // importCpAmravatiReport.js. The Summary of Revenue (MIS) report is the primary
+    // one. Until Nov 2026 cpAmravatiFile held StayLink's "Room Revenue_CENTRE POINT
+    // AMRAVATI_*" night audit, so older days list that file under the first label.
     id: 'cpamravati-night-audit',
     label: 'CP Amravati Night Audit',
     unit: 'CP Amravati',
@@ -188,14 +189,30 @@ export const dailySources = [
     paths: ['hotels', 'pnl', 'settlement'],
     meta: {
       file: 'cpAmravatiFile',
-      files: ['cpAmravatiHouseFile', 'cpAmravatiOccupancyFile'],
-      importedAt: 'cpAmravatiImportedAt',
+      files: [
+        'cpAmravatiAuditFile',
+        'cpAmravatiHistoryFile',
+        'cpAmravatiAuditSummaryFile',
+        'cpAmravatiRevenueAnalysisFile',
+        'cpAmravatiGuestStatusFile'
+      ],
+      importedAtFields: [
+        'cpAmravatiImportedAt',
+        'cpAmravatiAuditImportedAt',
+        'cpAmravatiHistoryImportedAt',
+        'cpAmravatiAuditSummaryImportedAt',
+        'cpAmravatiRevenueAnalysisImportedAt',
+        'cpAmravatiGuestStatusImportedAt'
+      ],
       notes: 'cpAmravatiNotes',
-      pendingNote: 'StayLink report mail not received.',
+      pendingNote: 'Report mails from info.amravati@cpgh.in not received.',
       reportLabels: {
-        cpAmravatiFile: 'Night Audit Report',
-        cpAmravatiHouseFile: 'House Report',
-        cpAmravatiOccupancyFile: 'Monthly Room Occupancy Report'
+        cpAmravatiFile: 'Summary of Revenue Report',
+        cpAmravatiAuditFile: 'Detail of Night Audit Report',
+        cpAmravatiHistoryFile: 'History And Forecast Report',
+        cpAmravatiAuditSummaryFile: 'Summary of Night Audit Report',
+        cpAmravatiRevenueAnalysisFile: 'Revenue Analysis Report',
+        cpAmravatiGuestStatusFile: 'Guest Status Report'
       }
     },
     cadence: 'Daily'
