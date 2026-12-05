@@ -52,13 +52,16 @@ import { readDaily, writeDaily } from './dailyStore.js';
 //   - History and Forecast has 22 columns and numeric dates ("04-12-2026 / FRI"),
 //     Revenue Analysis 14 columns;
 //   - the MIS's Occupancy Report block did not add up (189 rooms sold of 101 for a
-//     full 62-room house), so it is checked before use — see occupancyProblem.
+//     full 62-room house), so it is checked before use — see occupancyProblem. A
+//     day without usable MIS room figures takes occupancy, rooms sold, ARR, RevPAR
+//     and PAX (day and MTD) from the Revenue Analysis Total rows, and house use /
+//     complimentary rooms from History And Forecast.
 
 const require = createRequire(import.meta.url);
 const pdfParse = require('pdf-parse');
 
 export const UNIT = 'CP Amravati';
-export const CP_AMRAVATI_IMPORT_VERSION = 4;
+export const CP_AMRAVATI_IMPORT_VERSION = 5;
 // The first version that read this PMS's reports; earlier ones filed StayLink's.
 const PMS_IMPORT_VERSION = 3;
 
@@ -499,7 +502,7 @@ async function importMis(rows, file, outDate) {
 
   const total = totalRevenue(revenue);
   const notes = notesOf([
-    occProblem ? `occupancy block not used (${occProblem}) — room figures come from History And Forecast` : '',
+    occProblem ? `occupancy block not used (${occProblem}) — room figures come from Revenue Analysis / History And Forecast` : '',
     `occ=${fmt(occ.occupancyPct?.day)}%`,
     `rooms=${occ.roomsSold?.day ?? '?'}/${occ.totalRooms?.day ?? '?'}`,
     `pax=${occ.pax?.day ?? '?'}`,
@@ -690,13 +693,18 @@ async function fileHistoryDay(day, file, outDate, when) {
   // add up, the room figures come from here. This report has no MTD column; the
   // day's MIS summary, once mailed, adds it.
   const roomsFromHistory = !hasMisRoomFigures(data);
+  // The Revenue Analysis report is the second choice for the figures it carries (it
+  // has their MTD too); this report then only adds the ones that one lacks.
+  const fromRevenueAnalysis = data.importSource?.cpAmravatiRevenueAnalysisValues?.roomFigures
+    ? ['Occupancy %', 'Rooms Sold', 'ARR', 'RevPAR', 'PAX']
+    : [];
   if (roomsFromHistory) {
     for (const [name, value, direction] of [
       ['Occupancy %', day.occupancyPct], ['Rooms Sold', day.occupied], ['Room Revenue', day.roomRevenue],
       ['ARR', day.arr], ['RevPAR', day.revpar], ['PAX', day.pax],
       ['House Use Rooms', day.houseUse, 'max'], ['Complimentary Rooms', day.complimentary, 'max']
     ]) {
-      setUnitKpi(data, ROOM_SECTION, name, one(value), direction);
+      if (!fromRevenueAnalysis.includes(name)) setUnitKpi(data, ROOM_SECTION, name, one(value), direction);
     }
     // Revenue total = the unit's revenue rows as they now stand, until the Detail
     // of Night Audit or MIS summary for the day brings the full total.
@@ -785,20 +793,41 @@ async function importAuditSummary(rows, file, outDate) {
 // 14 numbers instead of 10, the first two and the last eight unchanged.
 async function importRevenueAnalysis(rows, file, outDate) {
   const when = businessDate(rows, outDate);
-  const dayRows = rows.filter((row) => row.section === 'fortheday' && [10, 14].includes(row.values.length));
-  if (!dayRows.length) throw new Error('Revenue Analysis layout not recognised (no "For The Day" rows)');
-  const roomTypes = dayRows.map((row) => {
-    const [totalRooms, occupied] = row.values;
-    const [pax, roomRevenue, otherRevenue, totalRevenue, avgRoomRevenue, occupancyPct, avgPerPax, revpar] = row.values.slice(-8);
-    return { type: row.label, totalRooms, occupied, pax, roomRevenue, otherRevenue, totalRevenue, avgRoomRevenue, occupancyPct, avgPerPax, revpar };
-  });
+  const typeRows = (section) => rows
+    .filter((row) => row.section === section && [10, 14].includes(row.values.length))
+    .map((row) => {
+      const [totalRooms, occupied] = row.values;
+      const [pax, roomRevenue, otherRevenue, totalRevenue, avgRoomRevenue, occupancyPct, avgPerPax, revpar] = row.values.slice(-8);
+      return { type: row.label, totalRooms, occupied, pax, roomRevenue, otherRevenue, totalRevenue, avgRoomRevenue, occupancyPct, avgPerPax, revpar };
+    });
+  const roomTypes = typeRows('fortheday');
+  if (!roomTypes.length) throw new Error('Revenue Analysis layout not recognised (no "For The Day" rows)');
+  const isTotal = (row) => labelKey(row.type) === 'total';
+  const dayTotal = roomTypes.find(isTotal);
+  const monthTotal = typeRows('forthemonth').find(isTotal);
   const data = await loadDay(when.date);
+
+  // The MIS summary is the first choice for the room figures. When the day has none,
+  // or its occupancy block did not add up, this report's Total rows carry the same
+  // figures for the day and the month to date.
+  const roomFigures = Boolean(dayTotal) && !hasMisRoomFigures(data);
+  if (roomFigures) {
+    const stat = (field) => ({ day: dayTotal[field], mtd: monthTotal?.[field] });
+    setKpi(data, ROOM_SECTION, 'Occupancy %', stat('occupancyPct'));
+    setKpi(data, ROOM_SECTION, 'Rooms Sold', stat('occupied'));
+    setKpi(data, ROOM_SECTION, 'ARR', stat('avgRoomRevenue'));
+    setKpi(data, ROOM_SECTION, 'RevPAR', stat('revpar'));
+    setUnitKpi(data, ROOM_SECTION, 'PAX', stat('pax'));
+  }
+
   const notes = notesOf([
     ...roomTypes.map((t) => `${t.type}=${t.occupied}/${t.totalRooms} rooms ${fmt(t.roomRevenue)}`),
+    monthTotal ? `month=${monthTotal.occupied}/${monthTotal.totalRooms} rooms ${fmt(monthTotal.roomRevenue)}` : '',
+    roomFigures ? `room figures (day${monthTotal ? ' and MTD' : ''}) from this report` : '',
     dateNote(when, outDate)
   ]);
-  await saveDay(when.date, data, 'revenueAnalysis', file, notes, { printedDate: when.printed, roomTypes });
-  return { ok: true, date: when.date, unit: UNIT, mapped: { report: 'revenueAnalysis', roomTypes } };
+  await saveDay(when.date, data, 'revenueAnalysis', file, notes, { printedDate: when.printed, roomTypes, monthTotal, roomFigures });
+  return { ok: true, date: when.date, unit: UNIT, mapped: { report: 'revenueAnalysis', roomTypes, monthTotal, roomFigures } };
 }
 
 async function importGuestStatus(rows, file, outDate) {
