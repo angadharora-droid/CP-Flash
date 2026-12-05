@@ -390,9 +390,26 @@ function findAttachmentByName(parsed, pattern) {
   return parsed.attachments?.find((a) => pattern.test(a.filename ?? ''));
 }
 
-// Mail from the Amravati hotel itself (info.amravati@cpgh.in, "CENTRE POINT AMRAVATI").
+// Mail carrying the Amravati hotel's reports. Normally info.amravati@cpgh.in
+// ("CENTRE POINT AMRAVATI"), one report per mail. On 2026-12-05 all six PDFs came in
+// one mail from a Nagpur address, subject "Centre point amrvati": nothing in it
+// spelled the name, so no handler matched and the mail was never downloaded. The
+// name is therefore matched loosely (amrvati, amravti, amaravati, amraoti, amrawati),
+// and a mail with two or more of the PMS's own report PDFs counts whatever it is called.
+const AMRAVATI_NAME = /am+a?r+a?[vow]+a?t+h?i/i;
+
+// The PMS names each PDF after its report, words joined by hyphens
+// ("Detail-of-Night-Audit-Report.pdf"). CP NM's IDS bundle also has a History and
+// Forecast report, but named with underscores ("History_and_Forecast_Report_…").
+function amravatiPmsReportKind(att) {
+  const name = att?.filename ?? '';
+  return /^[a-z]+(?:-[a-z]+)+[^_]*\.pdf$/i.test(name) ? amravatiReportKind(name) : null;
+}
+
 function isAmravatiMail(parsed) {
-  return /amravati/i.test(messageText(parsed));
+  if (AMRAVATI_NAME.test(messageText(parsed))) return true;
+  const kinds = new Set((parsed.attachments ?? []).map(amravatiPmsReportKind).filter(Boolean));
+  return kinds.size >= 2;
 }
 
 // The PDF of one Amravati report (`kind` of AMRAVATI_REPORTS), named by the file
