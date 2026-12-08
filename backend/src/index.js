@@ -1531,6 +1531,18 @@ app.get('/api/source-report-preview', wrap(async (req, res) => {
   }
 }));
 
+// The PDF's MTD column needs only this month's KPI totals. getPnlPeriod also builds YTD,
+// which reads every daily record of the year — minutes from the database once an import
+// run has emptied the cache. A full period that is already cached is reused; otherwise
+// only the month's records are read.
+async function getMtdPeriod(date) {
+  if (pnlPeriodCache.has(date)) return pnlPeriodCache.get(date);
+  const mtdDates = (await listDailyDates(date.slice(0, 7))).filter((dailyDate) => dailyDate <= date);
+  const rawByDate = await readDailyDataMany(mtdDates);
+  const { kpis } = await aggregatePeriodForDates(mtdDates, rawByDate);
+  return { kpis: { mtd: kpis } };
+}
+
 app.get('/api/report.pdf', wrap(async (req, res) => {
   const date = req.query.date || dateKey();
   const reportType = String(req.query.reportType ?? 'daily').toLowerCase() === 'weekly' ? 'weekly' : 'daily';
@@ -1547,7 +1559,7 @@ app.get('/api/report.pdf', wrap(async (req, res) => {
   const merged = applyFixedCostOverrides(applyDailyTargetOverrides(mergeDailyData(seed, saved), overrides.daily), fixedCosts);
   // MTD column: mail-imported values win; KPIs the mail doesn't cover get the
   // computed month-to-date aggregate. A period failure only costs the fill.
-  const period = await getPnlPeriod(date).catch(() => null);
+  const period = await getMtdPeriod(date).catch(() => null);
   const dailyData = applyMtdToData(merged, period);
   const weekly = reportType === 'weekly'
     ? await buildWeeklyReportData(dailyData, date, weekStart ? { weekStart } : {})
