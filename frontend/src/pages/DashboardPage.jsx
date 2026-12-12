@@ -74,7 +74,7 @@ const EMPTY_WEEK_ENTRY = { revenue: 0, purchases: 0, gp: 0, netProfit: 0, days: 
 
 const UNIT_REVENUE_META = {
   'CP Nagpur': { title: 'Centre Point Nagpur', source: 'IDS (CP Nagpur)' },
-  'CP NM': { title: 'Centre Point Navi Mumbai', source: 'Hotelogix (CP Navi Mumbai)' },
+  'CP NM': { title: 'Centre Point Navi Mumbai', source: 'Night audit mails (CP Navi Mumbai)' },
   'CP Amravati': { title: 'Centre Point Amravati', source: 'Night audit mails (CP Amravati)' },
   Pablo: { title: 'Pablo', source: 'Petpooja (Pablo)' },
   Dali: { title: 'Dali', source: 'Petpooja (Dali)' },
@@ -362,6 +362,16 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
   const cpNmForecastRows = (data?.hotels ?? []).filter(
     (row) => row.unit === 'CP NM' && row.section === 'Forecast'
   );
+  // CP NM's outlets and banquet revenue (its night-audit mails from Dec 2026; the
+  // Hotelogix days have Bougainvillea / In-Room Dining / Laundry): only rows with a
+  // figure, since the shared schema lists CP Nagpur's outlets and banquet counts.
+  const hasActual = (row) => String(row.actual ?? '').trim() !== '';
+  const cpNmFnbRows = (data?.hotels ?? []).filter(
+    (row) => row.unit === 'CP NM' && row.section === 'F&B Outlets' && hasActual(row)
+  );
+  const cpNmBanquetRows = (data?.hotels ?? []).filter(
+    (row) => row.unit === 'CP NM' && row.section === 'Banquets' && hasActual(row)
+  );
   const cpAmravatiRoomRevenueRows = (data?.hotels ?? []).filter(
     (row) => row.unit === 'CP Amravati' && row.section === 'Room Revenue & Occupancy'
   );
@@ -445,6 +455,8 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
   const weekCpnBanquetRows = buildWeeklyRows('CP Nagpur', 'Banquets');
   const weekCpNmRoomRows = buildWeeklyRows('CP NM', 'Room Revenue & Occupancy');
   const weekCpAmravatiRoomRows = buildWeeklyRows('CP Amravati', 'Room Revenue & Occupancy');
+  const weekCpNmFnbRows = buildWeeklyRows('CP NM', 'F&B Outlets', cpNmFnbRows.map((row) => row.name));
+  const weekCpNmBanquetRows = buildWeeklyRows('CP NM', 'Banquets', cpNmBanquetRows.map((row) => row.name));
   const weekCpAmravatiFnbRows = buildWeeklyRows('CP Amravati', 'F&B Outlets', cpAmravatiFnbRows.map((row) => row.name));
   const weekCpAmravatiBanquetRows = buildWeeklyRows('CP Amravati', 'Banquets', cpAmravatiBanquetRows.map((row) => row.name));
   const weekCpnMix = activeWeekPeriod?.occupancyMix?.['CP Nagpur'];
@@ -634,6 +646,28 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
           >
             <KpiTable rows={cpNmForecastRows} />
           </SectionCard>
+          {cpNmFnbRows.length ? (
+            <SectionCard
+              title="CP NM: F&B Outlets"
+              subtitle={`${cpNmFnbRows.length} KPI${cpNmFnbRows.length === 1 ? '' : 's'}`}
+              icon={SECTION_ICONS.restaurant}
+              tone="teal"
+              defaultOpen
+            >
+              <KpiTable rows={cpNmFnbRows} />
+            </SectionCard>
+          ) : null}
+          {cpNmBanquetRows.length ? (
+            <SectionCard
+              title="CP NM: Banquets"
+              subtitle={`${cpNmBanquetRows.length} KPI${cpNmBanquetRows.length === 1 ? '' : 's'}`}
+              icon={SECTION_ICONS.banquet}
+              tone="amber"
+              defaultOpen
+            >
+              <KpiTable rows={cpNmBanquetRows} />
+            </SectionCard>
+          ) : null}
           <GroupDivider label="CP Amravati" />
           <UnitRevenueHeader unit="CP Amravati" rows={dailyPnlRows} />
           <SectionCard
@@ -914,6 +948,16 @@ export default function DashboardPage({ data, date, authToken, period, onRefresh
           <SectionCard title="CP NM: Room Revenue & Occupancy" subtitle="Week-to-date hotel KPIs" icon={SECTION_ICONS.hotel} tone="teal" defaultOpen>
             <WeeklyKpiTable rows={weekCpNmRoomRows} />
           </SectionCard>
+          {weekCpNmFnbRows.length ? (
+            <SectionCard title="CP NM: F&B Outlets" subtitle="Week-to-date outlet KPIs" icon={SECTION_ICONS.restaurant} tone="teal" defaultOpen>
+              <WeeklyKpiTable rows={weekCpNmFnbRows} />
+            </SectionCard>
+          ) : null}
+          {weekCpNmBanquetRows.length ? (
+            <SectionCard title="CP NM: Banquets" subtitle="Week-to-date banquet KPIs" icon={SECTION_ICONS.banquet} tone="amber" defaultOpen>
+              <WeeklyKpiTable rows={weekCpNmBanquetRows} />
+            </SectionCard>
+          ) : null}
           {/* CP NM has no Source of Business breakdown (Market Analysis Comparison
               Report carries Market Segment only) — unlike CP Nagpur above, just the
               one card. */}

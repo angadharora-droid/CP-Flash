@@ -15,7 +15,8 @@
  *   "Market Segment Report" (account.navimumbai@cpgh.in) → importCpNmMarketSegment (Market Analysis Comparison XLSX)
  *   "Summary of Revenue Report", "Detail of Night Audit Report", "History And Forecast Report",
  *   "Summary of Night Audit Report", "Revenue Analysis Report", "Guest Status Report"
- *     (info.amravati@cpgh.in, one PDF per mail)       → importCpAmravatiReport
+ *     (info.amravati@cpgh.in, one PDF per mail; CP NM's from Dec 2026, all six in one
+ *     mail — the hotel printed in each PDF decides whose) → importPmsReport
  *   "Micky’s Day End Report — DD Mon YYYY" (sales@mickys.in) → importMickysDayEndReport (HTML body, no attachment)
  *
  * After email processing, fetches bank positions from Google Sheets.
@@ -46,7 +47,7 @@ import { importMickysDayEndReport } from './importMickysDayEndReport.js';
 import { importCiferonReport } from './importCiferonReport.js';
 import { attachReportPreviews } from './attachmentPreview.js';
 import { importCpNmManagerFlash, importCpNmHistForecast, importCpNmPayType, importCpNmMarketSegment } from './importCpNmReport.js';
-import { importCpAmravatiReport, amravatiReportKind, amravatiPrintedDate, AMRAVATI_REPORTS, CP_AMRAVATI_IMPORT_VERSION } from './importCpAmravatiReport.js';
+import { importPmsReport, pmsReportKind, pmsPrintedHeader, pmsReportPrefix, PMS_REPORTS, PMS_SITES } from './importCpAmravatiReport.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ATTACH_DIR = path.resolve(__dirname, '..', 'data', 'attachments');
@@ -390,49 +391,80 @@ function findAttachmentByName(parsed, pattern) {
   return parsed.attachments?.find((a) => pattern.test(a.filename ?? ''));
 }
 
-// Mail carrying the Amravati hotel's reports. Normally info.amravati@cpgh.in
-// ("CENTRE POINT AMRAVATI"), one report per mail. On 2026-12-05 all six PDFs came in
-// one mail from a Nagpur address, subject "Centre point amrvati": nothing in it
-// spelled the name, so no handler matched and the mail was never downloaded. The
-// name is therefore matched loosely (amrvati, amravti, amaravati, amraoti, amrawati),
-// and a mail with two or more of the PMS's own report PDFs counts whatever it is called.
-const AMRAVATI_NAME = /am+a?r+a?[vow]+a?t+h?i/i;
-
-// The PMS names each PDF after its report, words joined by hyphens
-// ("Detail-of-Night-Audit-Report.pdf"). CP NM's IDS bundle also has a History and
-// Forecast report, but named with underscores ("History_and_Forecast_Report_…").
-function amravatiPmsReportKind(att) {
+// The night-audit PMS that CP Amravati moved to in Nov 2026 and CP NM in Dec 2026
+// names each PDF after its report ("Detail-of-Night-Audit-Report.pdf"). CP NM's retired
+// Hotelogix bundle had a History and Forecast PDF of its own, named
+// "History_and_Forecast_Report_Between_…_<timestamp>.pdf" and read by its handler above.
+function pmsReportPdfKind(att) {
   const name = att?.filename ?? '';
-  return /^[a-z]+(?:-[a-z]+)+[^_]*\.pdf$/i.test(name) ? amravatiReportKind(name) : null;
+  return /\.pdf$/i.test(name) && !/_report_/i.test(name) ? pmsReportKind(name) : null;
 }
 
-function isAmravatiMail(parsed) {
-  if (AMRAVATI_NAME.test(messageText(parsed))) return true;
-  const kinds = new Set((parsed.attachments ?? []).map(amravatiPmsReportKind).filter(Boolean));
-  return kinds.size >= 2;
+// The hotels a mail names in its sender, subject or file names. Amravati's name is
+// matched loosely: on 2026-12-05 all six of its PDFs came in one mail from a Nagpur
+// address, subject "Centre point amrvati", and nothing matched it.
+function pmsSitesNamed(parsed) {
+  const text = messageText(parsed);
+  return PMS_SITES.filter((site) => site.name.test(text)).map((site) => site.unit);
 }
 
-// The PDF of one Amravati report (`kind` of AMRAVATI_REPORTS), named by the file
-// ("Detail-of-Night-Audit-Report.pdf") or, for a lone PDF whose name says nothing,
-// by the subject.
-function amravatiAttachment(parsed, kind) {
-  if (!isAmravatiMail(parsed)) return null;
-  const pdfs = (parsed.attachments ?? []).filter((a) => /\.pdf$/i.test(a.filename ?? ''));
-  const named = pdfs.find((a) => amravatiReportKind(a.filename) === kind);
-  if (named) return named;
-  const lone = pdfs.length === 1 && !amravatiReportKind(pdfs[0].filename) ? pdfs[0] : null;
-  return lone && amravatiReportKind(parsed.subject) === kind ? lone : null;
+// A mail from one of the PMS hotels — kept away from CP Nagpur's IDS handlers, whose
+// "night audit" / "centre point" subject rules its report mails would also meet.
+function isPmsMail(parsed) {
+  return pmsSitesNamed(parsed).length > 0 || (parsed.attachments ?? []).some((att) => pmsReportPdfKind(att));
 }
 
-// The business date an Amravati report mail covers: the date printed in its PDF
-// once the mail is downloaded, else (headers only) the sent date − 1. Backfills
-// of earlier days are mailed on a later day, so the sent date alone misfiles them
-// — and dedupes them away against the day already imported.
-async function amravatiMailDate(parsed, runDate, kind) {
-  const att = amravatiAttachment(parsed, kind);
+// Every report prints its hotel in its title row, and that decides whose it is once
+// the mail is downloaded: CP NM's first set (12 Dec 2026, "Navi Mumbai report
+// 11-12-26") had the same six file names as Amravati's, and before this check a mail
+// carrying two or more of them was taken as Amravati's whatever it said. Reads each
+// report PDF once, before any handler runs; the printed business date comes with it.
+async function tagPmsReports(parsed) {
+  const pdfs = (parsed.attachments ?? []).filter((att) => /\.pdf$/i.test(att.filename ?? '') && att.content);
+  for (const att of pdfs) {
+    const lone = pdfs.length === 1 && pmsReportKind(parsed.subject);
+    if (!pmsReportPdfKind(att) && !lone) continue;
+    try {
+      const printed = await pmsPrintedHeader(att.content);
+      att.pmsSite = printed.unit;
+      att.pmsDate = printed.date;
+    } catch {
+      att.pmsSite = null; // Unreadable PDF — the import itself reports the error.
+    }
+  }
+}
+
+// The PDF of one report (`kind` of PMS_REPORTS) for hotel `unit`: named by the file or,
+// for a lone PDF whose name says nothing, by the subject. The hotel printed in the PDF
+// decides (tagPmsReports); before the mail is downloaded, or when no hotel can be read,
+// the hotel the mail names does. A mail naming none is fetched for every hotel when it
+// carries two or more of the reports, and with its PDFs unreadable stays Amravati's,
+// as it was before CP NM joined the PMS.
+function pmsAttachment(parsed, unit, kind) {
+  const pdfs = (parsed.attachments ?? []).filter((att) => /\.pdf$/i.test(att.filename ?? ''));
+  const named = pdfs.filter((att) => pmsReportPdfKind(att) === kind);
+  const lone = !named.length && pdfs.length === 1 && !pmsReportKind(pdfs[0].filename) && pmsReportKind(parsed.subject) === kind;
+  const candidates = lone ? pdfs : named;
+  const printed = candidates.find((att) => att.pmsSite);
+  if (printed) return candidates.find((att) => att.pmsSite === unit) ?? null;
+  const att = candidates[0];
+  if (!att) return null;
+  const sites = pmsSitesNamed(parsed);
+  if (sites.length) return sites.includes(unit) ? att : null;
+  const bundle = new Set(pdfs.map(pmsReportPdfKind).filter(Boolean)).size >= 2;
+  if (!bundle) return null;
+  return !att.content || unit === 'CP Amravati' ? att : null;
+}
+
+// The business date a report mail covers: the date printed in its PDF once the mail
+// is downloaded, else (headers only) the sent date − 1. Backfills of earlier days are
+// mailed on a later day, so the sent date alone misfiles them — and dedupes them away
+// against the day already imported.
+async function pmsMailDate(parsed, runDate, unit, kind) {
+  const att = pmsAttachment(parsed, unit, kind);
   if (att?.content) {
     try {
-      const printed = clampBusinessDate(await amravatiPrintedDate(att.content), runDate);
+      const printed = clampBusinessDate(att.pmsDate !== undefined ? att.pmsDate : (await pmsPrintedHeader(att.content)).date, runDate);
       if (printed) return printed;
     } catch {
       // Unreadable PDF — the import itself reports the error.
@@ -482,10 +514,10 @@ const HANDLERS = [
     name: 'Night Audit (CP Nagpur)',
     importSourceKey: 'importedAt',
     // Automated by IDS, always on schedule — file under the run date.
-    // "Centre Point" also matches the Amravati hotel's own "Detail of / Summary of
-    // Night Audit Report" mails (CENTRE POINT AMRAVATI), which have handlers below.
+    // "Centre Point" also matches the Amravati and Navi Mumbai hotels' own "Detail of /
+    // Summary of Night Audit Report" mails, which have handlers below (isPmsMail).
     matches: (s, parsed) => subjectContains(s, 'night audit') && /nagpur|centre point|hcp/i.test(messageText(parsed))
-      && !isAmravatiMail(parsed),
+      && !isPmsMail(parsed),
     run: async (parsed, date) => {
       const att = findSpreadsheet(parsed);
       if (!att) { logAttachments(parsed); throw new Error('No spreadsheet attachment'); }
@@ -500,7 +532,7 @@ const HANDLERS = [
     // Automated by IDS, always on schedule — file under the run date.
     // actual subject has typo: "Occupency"
     matches: (s, parsed) => (subjectContains(s, 'occupancy analysis') || subjectContains(s, 'occupency analysis'))
-      && /nagpur|centre point|hcp/i.test(messageText(parsed)) && !isAmravatiMail(parsed),
+      && /nagpur|centre point|hcp/i.test(messageText(parsed)) && !isPmsMail(parsed),
     run: async (parsed, date) => {
       const att = findSpreadsheet(parsed);
       if (!att) { logAttachments(parsed); throw new Error('No spreadsheet attachment'); }
@@ -800,33 +832,34 @@ const HANDLERS = [
       return importCpNmMarketSegment(filePath, date);
     }
   },
-  // ── CP Amravati (Centre Point Amravati — the hotel's PMS, from Nov 2026) ───
+  // ── CP Amravati (from Nov 2026) and CP NM (from Dec 2026): the hotels' PMS ──
   // info.amravati@cpgh.in ("CENTRE POINT AMRAVATI") mails each night-audit report
   // on its own, subject = report name, one PDF named after it, the morning after
-  // the business day. Once downloaded, a mail is dated by the date printed in its
-  // PDF (amravatiMailDate), so reports the hotel resends for earlier days file
-  // under their own day; from headers alone it is the sent date − 1. `bundled`
-  // lets a mail carrying several of the PDFs feed every matching handler. Replaced the
-  // StayLink "Report E-Mail Service" mail (foodpos@staylink.in), whose handler was
-  // retired when the hotel left that PMS (see importCpAmravatiReport.js).
-  ...Object.entries(AMRAVATI_REPORTS).map(([kind, report]) => ({
-    name: `CP Amravati ${report.label}`,
-    importSourceKey: `${report.prefix}ImportedAt`,
-    importVersion: CP_AMRAVATI_IMPORT_VERSION,
+  // the business day; CP NM's first set (11 Dec 2026) came as one mail with all six.
+  // The hotel printed in each PDF routes it (pmsAttachment), and once downloaded a
+  // mail is dated by the date printed in its PDF (pmsMailDate), so reports a hotel
+  // resends for earlier days file under their own day; from headers alone it is the
+  // sent date − 1. `bundled` lets a mail carrying several of the PDFs feed every
+  // matching handler. Amravati's replaced the StayLink "Report E-Mail Service" mail
+  // (foodpos@staylink.in), CP NM's its Hotelogix bundle (handlers above).
+  ...PMS_SITES.flatMap((site) => Object.entries(PMS_REPORTS).map(([kind, report]) => ({
+    name: `${site.unit} ${report.label}`,
+    importSourceKey: `${pmsReportPrefix(site.unit, kind)}ImportedAt`,
+    importVersion: site.version,
     bundled: true,
     newestWins: true,
-    businessDate: (parsed, runDate) => amravatiMailDate(parsed, runDate, kind),
-    matches: (s, parsed) => !!amravatiAttachment(parsed, kind),
+    businessDate: (parsed, runDate) => pmsMailDate(parsed, runDate, site.unit, kind),
+    matches: (s, parsed) => !!pmsAttachment(parsed, site.unit, kind),
     run: async (parsed, date) => {
-      const att = amravatiAttachment(parsed, kind);
+      const att = pmsAttachment(parsed, site.unit, kind);
       if (!att) { logAttachments(parsed); throw new Error(`No ${report.label} attachment`); }
       log(`  File: "${att.filename}" (${att.size}B)`);
       // Every day's file has the same name, so date it — Source Control and the
       // report previews tell the days apart by file name.
-      const filePath = await saveAttachment({ ...att, filename: `CP Amravati ${date} ${att.filename}` }, `cpamravati-${kind}`, date);
-      return importCpAmravatiReport(filePath, date, kind);
+      const filePath = await saveAttachment({ ...att, filename: `${site.unit} ${date} ${att.filename}` }, `${site.prefix.toLowerCase()}-${kind}`, date);
+      return importPmsReport(filePath, date, { unit: site.unit, kind });
     }
-  })),
+  }))),
   {
     name: 'Purosoul Daily Sales Report',
     importSourceKey: 'purosoulSalesImportedAt',
@@ -873,6 +906,7 @@ const HANDLERS = [
 async function processMessage(parsed, date, existingData, touchedDates, reprocess = false) {
   const subject = parsed.subject || '';
   log(`Processing: "${subject}"`);
+  await tagPmsReports(parsed);
 
   const primary = HANDLERS.find((h) => h.matches(subject, parsed));
   if (!primary) {

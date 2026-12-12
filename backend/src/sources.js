@@ -1,5 +1,25 @@
 const valueFields = ['actual', 'mtd', 'ytd', 'revenueToday', 'purchasesToday', 'fixedCost', 'mtdNetProfit', 'ytdNetProfit'];
 
+// The last business day before CP NM's PMS night-audit mails replaced its Hotelogix
+// bundle (the first PMS set covered 11 Dec 2026).
+const CP_NM_HOTELOGIX_LAST_DAY = '2026-12-10';
+
+function addDaysIso(iso, days) {
+  const d = new Date(`${iso}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// A source with a date window (activeFrom / activeUntil: a feed that replaced or was
+// replaced by another) is listed for the days in its window, and on any other day it
+// still has an import for, such as a resent backfill.
+function sourceAppliesTo(source, date, importSource) {
+  if (!date) return true;
+  if ((!source.activeFrom || date >= source.activeFrom) && (!source.activeUntil || date <= source.activeUntil)) return true;
+  const keys = source.meta?.importedAtFields ?? [source.meta?.importedAt];
+  return keys.some((key) => isFilled(importSourceValue(importSource, key)));
+}
+
 // Every forced import run re-stamps *ImportedAt, so it reads "2:00 PM" for a mail that
 // came at 4:29 AM. The fetcher also records the mail's own send time under this key.
 export function receivedAtKey(importedAtKey) {
@@ -124,11 +144,15 @@ export const dailySources = [
     },
     cadence: 'Daily'
   },
+  // CP NM's Hotelogix bundle (Manager Flash, History & Forecast, Pay Type) closed in Dec
+  // 2026; its PMS night-audit mails (cpnm-night-audit) took over from 11 Dec. The
+  // retired sources stay listed for the days they fed (see sourceAppliesTo).
   {
     id: 'cpnm-manager-flash',
     label: 'CP NM Manager Flash',
     unit: 'CP NM',
     type: 'Mail / PDF',
+    activeUntil: CP_NM_HOTELOGIX_LAST_DAY,
     paths: ['hotels', 'pnl', 'settlement'],
     meta: {
       file: 'cpNmFile',
@@ -143,6 +167,7 @@ export const dailySources = [
     label: 'CP NM History & Forecast',
     unit: 'CP NM',
     type: 'Mail / PDF',
+    activeUntil: CP_NM_HOTELOGIX_LAST_DAY,
     paths: ['hotels'],
     meta: {
       file: 'cpNmForecastFile',
@@ -156,6 +181,7 @@ export const dailySources = [
     label: 'CP NM Pay Type',
     unit: 'CP NM',
     type: 'Mail / PDF',
+    activeUntil: CP_NM_HOTELOGIX_LAST_DAY,
     paths: ['settlement'],
     meta: {
       file: 'cpNmPayTypeFile',
@@ -174,6 +200,46 @@ export const dailySources = [
       file: 'cpNmMarketSegmentFile',
       importedAt: 'cpNmMarketSegmentImportedAt',
       reportLabels: { cpNmMarketSegmentFile: 'Market Analysis Comparison Report' }
+    },
+    cadence: 'Daily'
+  },
+  {
+    // CP NM's PMS night-audit mails from Dec 2026: the same six reports as CP Amravati's,
+    // read by importCpAmravatiReport.js. The Summary of Revenue (MIS) report is the
+    // primary one; the Revenue Analysis report supplies the room figures.
+    id: 'cpnm-night-audit',
+    label: 'CP NM Night Audit',
+    unit: 'CP NM',
+    type: 'Mail / PDF',
+    activeFrom: addDaysIso(CP_NM_HOTELOGIX_LAST_DAY, 1),
+    paths: ['hotels', 'pnl', 'settlement'],
+    meta: {
+      file: 'cpNmPmsFile',
+      files: [
+        'cpNmPmsAuditFile',
+        'cpNmPmsHistoryFile',
+        'cpNmPmsAuditSummaryFile',
+        'cpNmPmsRevenueAnalysisFile',
+        'cpNmPmsGuestStatusFile'
+      ],
+      importedAtFields: [
+        'cpNmPmsImportedAt',
+        'cpNmPmsAuditImportedAt',
+        'cpNmPmsHistoryImportedAt',
+        'cpNmPmsAuditSummaryImportedAt',
+        'cpNmPmsRevenueAnalysisImportedAt',
+        'cpNmPmsGuestStatusImportedAt'
+      ],
+      notes: 'cpNmPmsNotes',
+      pendingNote: 'Night-audit report mail from CP Navi Mumbai not received.',
+      reportLabels: {
+        cpNmPmsFile: 'Summary of Revenue Report',
+        cpNmPmsAuditFile: 'Detail of Night Audit Report',
+        cpNmPmsHistoryFile: 'History And Forecast Report',
+        cpNmPmsAuditSummaryFile: 'Summary of Night Audit Report',
+        cpNmPmsRevenueAnalysisFile: 'Revenue Analysis Report',
+        cpNmPmsGuestStatusFile: 'Guest Status Report'
+      }
     },
     cadence: 'Daily'
   },
@@ -489,7 +555,8 @@ export function mailboxBySource(scan) {
 // sheet sources' same-as-previous-day check.
 export function buildSourceStatus(data = {}, previousData = null) {
   const importSource = data.importSource ?? {};
-  const sources = dailySources.map(({ compare, ...source }) => {
+  const listed = dailySources.filter((source) => sourceAppliesTo(source, data.date, importSource));
+  const sources = listed.map(({ compare, ...source }) => {
     const meta = pickMeta(importSource, source);
 
     // Narrow each path to the source's own unit so CP Nagpur data doesn't make CP NM

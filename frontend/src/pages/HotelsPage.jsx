@@ -20,17 +20,20 @@ function dateSuffix(iso) {
 
 const HOTEL_UNITS = ['CP Nagpur', 'CP NM', 'CP Amravati'];
 const HOTEL_LABELS = { 'CP NM': 'CP Navi Mumbai' };
-const IMPORTED_AT_KEY = { 'CP Nagpur': 'importedAt', 'CP NM': 'cpNmImportedAt', 'CP Amravati': 'cpAmravatiImportedAt' };
+// CP NM: its PMS night-audit mails from Dec 2026, its Hotelogix bundle before that.
+const IMPORTED_AT_KEYS = { 'CP Nagpur': ['importedAt'], 'CP NM': ['cpNmPmsImportedAt', 'cpNmImportedAt'], 'CP Amravati': ['cpAmravatiImportedAt'] };
 // The shared schema seeds every unit with every section; hide the ones a unit's
-// feed never fills (CP NM has no banquets; CP Amravati's reports carry no forward
-// forecast or market-segment split). CP Amravati's "Room Activity" rows (check-ins,
-// FIT/group…) were saved for 25 Nov 2026 before that section was dropped on request.
-const HIDDEN_SECTIONS = { 'CP NM': ['Banquets'], 'CP Amravati': ['Forecast', 'Market Segments', 'Room Activity'] };
+// feed never fills (CP Amravati's reports carry no forward forecast or market-segment
+// split). CP Amravati's "Room Activity" rows (check-ins, FIT/group…) were saved for
+// 25 Nov 2026 before that section was dropped on request.
+const HIDDEN_SECTIONS = { 'CP Amravati': ['Forecast', 'Market Segments', 'Room Activity'] };
 // Sections whose rows come from a feed with its own line names (CP NM's
-// Bougainvillea / In-Room Dining / Laundry, CP Amravati's Bougainvillea and
-// banquet revenue only) — show just the rows that carry values, not CP Nagpur's
-// outlet list or banquet function counts.
-const VALUE_ONLY_SECTIONS = { 'CP NM': ['F&B Outlets'], 'CP Amravati': ['F&B Outlets', 'Banquets'] };
+// Bougainvillea / In-Room Dining / Laundry, CP NM's and CP Amravati's Bougainvillea
+// and banquet revenue only) — show just the rows that carry values, not CP Nagpur's
+// outlet list or banquet function counts. CP NM's Market Segments came from the
+// Hotelogix Manager Flash; its PMS reports carry no segment split, so the section
+// shows only on days that have figures.
+const VALUE_ONLY_SECTIONS = { 'CP NM': ['F&B Outlets', 'Banquets', 'Market Segments'], 'CP Amravati': ['F&B Outlets', 'Banquets'] };
 
 export default function HotelsPage({ data, date }) {
   const [hotelUnit, setHotelUnit] = useState('CP Nagpur');
@@ -56,7 +59,7 @@ export default function HotelsPage({ data, date }) {
           key: unit,
           label: HOTEL_LABELS[unit] ?? unit,
           badge: getFreshness(
-            data.importSource?.[IMPORTED_AT_KEY[unit]],
+            IMPORTED_AT_KEYS[unit].map((key) => data.importSource?.[key]).find(Boolean),
             hasKpiData((data.hotels ?? []).filter((r) => r.unit === unit)),
             date
           )

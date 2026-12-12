@@ -9,7 +9,7 @@ const SHEET_URLS = {
 
 const UNIT_REVENUE_META = {
   'CP Nagpur': { title: 'Centre Point Nagpur', source: 'IDS (CP Nagpur)' },
-  'CP NM': { title: 'Centre Point Navi Mumbai', source: 'Hotelogix (CP Navi Mumbai)' },
+  'CP NM': { title: 'Centre Point Navi Mumbai', source: 'Night audit mails (CP Navi Mumbai)' },
   'CP Amravati': { title: 'Centre Point Amravati', source: 'Night audit mails (CP Amravati)' },
   Pablo: { title: 'Pablo', source: 'Petpooja (Pablo)' },
   Dali: { title: 'Dali', source: 'Petpooja (Dali)' },
@@ -39,6 +39,11 @@ function mickysFlashRows(rows = []) {
 // applies, and of the Banquets rows only revenue has a source — both show even on
 // a day with no figure.
 const AMRAVATI_SECTIONS = ['Room Revenue & Occupancy', 'F&B Outlets', 'Banquets'];
+// CP NM's outlet and banquet rows show only when they carry a figure: the shared schema
+// lists CP Nagpur's outlets and banquet counts.
+const CP_NM_DAILY_SECTIONS = ['Room Revenue & Occupancy', 'Forecast', 'F&B Outlets', 'Banquets'];
+const CP_NM_WEEKLY_SECTIONS = ['Room Revenue & Occupancy', 'F&B Outlets', 'Banquets'];
+const CP_NM_SECTION_ROWS = { requireValue: ['F&B Outlets', 'Banquets'] };
 const AMRAVATI_SECTION_ROWS = { requireValue: ['F&B Outlets', 'Banquets'], keepRows: ['Bougainvillea Revenue', 'Revenue Today'] };
 
 function stripToday(name) {
@@ -1101,10 +1106,11 @@ export function createDailyFlashPdf(data, date, options = {}) {
       }
     }
 
-    // 5. CP NM: Room Revenue & Occupancy → Forecast → F&B Outlets
+    // 5. CP NM: Room Revenue & Occupancy → Forecast → F&B Outlets → Banquets (banquet
+    //    revenue from its night-audit mails, Dec 2026 on)
     if (hasSection('hotels')) {
       renderUnitRevenueHeader('CP NM');
-      renderHotelSections('CP NM', ['Room Revenue & Occupancy', 'Forecast', 'F&B Outlets'], { requireValue: ['F&B Outlets'] });
+      renderHotelSections('CP NM', CP_NM_DAILY_SECTIONS, CP_NM_SECTION_ROWS);
     }
 
     // 5b. CP Amravati (the hotel's night-audit mails): Room Revenue & Occupancy →
@@ -1196,7 +1202,7 @@ export function createDailyFlashPdf(data, date, options = {}) {
     //    the Market Analysis Comparison Report carries Market Segment only)
     if (hasSection('hotels')) {
       renderUnitRevenueHeader('CP NM');
-      renderHotelSections('CP NM', ['Room Revenue & Occupancy', 'F&B Outlets'], { requireValue: ['F&B Outlets'] });
+      renderHotelSections('CP NM', CP_NM_WEEKLY_SECTIONS, CP_NM_SECTION_ROWS);
       const cpNmMix = week?.occupancyMix?.['CP NM'];
       if (cpNmMix) {
         const msRows = (cpNmMix.segment ?? []).map((r) => ({ name: r.name, value: r.revenue })).filter((r) => r.value > 0);

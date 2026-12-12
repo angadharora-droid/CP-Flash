@@ -56,30 +56,77 @@ import { readDaily, writeDaily } from './dailyStore.js';
 //     day without usable MIS room figures takes occupancy, rooms sold, ARR, RevPAR
 //     and PAX (day and MTD) from the Revenue Analysis Total rows, and house use /
 //     complimentary rooms from History And Forecast.
+//
+// CP NM (Centre Point Navi Mumbai, 39 rooms) moved to the same PMS in Dec 2026 when its
+// Hotelogix feed closed (importCpNmReport.js). Its first set, for 11 Dec, came on
+// 12 Dec 2026 as one mail ("Navi Mumbai report 11-12-26") carrying all six PDFs, named
+// as Amravati's are. Each report prints its hotel in its title row ("Centre Point;
+// Navi Mumbai Summary of MIS Budget Report", "Centre Point Amravati Detail of Night
+// Audit Report"), and that decides whose report it is: a report printed for another
+// hotel is refused, so one hotel's figures never land on the other. CP NM's History
+// And Forecast is run past the business day, so its row for the day after next fills
+// CP NM's Forecast section (fileForecast). Its MIS occupancy block is wrong at source
+// too (11 Dec: 166 rooms sold of 88, 195.29%), so its room figures also come from the
+// Revenue Analysis report.
 
 const require = createRequire(import.meta.url);
 const pdfParse = require('pdf-parse');
 
-export const UNIT = 'CP Amravati';
 export const CP_AMRAVATI_IMPORT_VERSION = 5;
-// The first version that read this PMS's reports; earlier ones filed StayLink's.
-const PMS_IMPORT_VERSION = 3;
+export const CP_NM_PMS_IMPORT_VERSION = 1;
 
-// importSource keys follow the fetcher's convention: `${prefix}ImportedAt`,
-// `${prefix}File`, `${prefix}Version`, `${prefix}Notes`, `${prefix}Values`.
-export const AMRAVATI_REPORTS = {
-  mis: { prefix: 'cpAmravati', label: 'Summary of Revenue Report', pattern: /summary of (revenue|mis)/ },
-  audit: { prefix: 'cpAmravatiAudit', label: 'Detail of Night Audit Report', pattern: /detail of night audit/ },
-  history: { prefix: 'cpAmravatiHistory', label: 'History And Forecast Report', pattern: /history and forecast/ },
-  auditSummary: { prefix: 'cpAmravatiAuditSummary', label: 'Summary of Night Audit Report', pattern: /summary of night audit/ },
-  revenueAnalysis: { prefix: 'cpAmravatiRevenueAnalysis', label: 'Revenue Analysis Report', pattern: /revenue analysis/ },
-  guestStatus: { prefix: 'cpAmravatiGuestStatus', label: 'Guest Status Report', pattern: /guest status/ }
+// The hotels on this PMS. Every importSource key a hotel's report writes starts with
+// `prefix` plus the report's suffix — Amravati's keys predate CP NM's, so its MIS key
+// has no suffix: `${prefix}ImportedAt`, `${prefix}File`, `${prefix}Version`,
+// `${prefix}Notes`, `${prefix}Values`. `name` finds the hotel in a report's title row
+// and in a mail's sender, subject or file names (Amravati is spelt loosely: amrvati,
+// amravti, amaravati, amraoti, amrawati). `firstVersion` is the first import version
+// that read this PMS — Amravati's earlier ones filed StayLink's reports.
+export const PMS_SITES = [
+  {
+    unit: 'CP Amravati',
+    hotel: 'Centre Point Amravati',
+    prefix: 'cpAmravati',
+    version: CP_AMRAVATI_IMPORT_VERSION,
+    firstVersion: 3,
+    name: /am+a?r+a?[vow]+a?t+h?i/i,
+    forecast: false
+  },
+  {
+    unit: 'CP NM',
+    hotel: 'Centre Point Navi Mumbai',
+    prefix: 'cpNmPms',
+    version: CP_NM_PMS_IMPORT_VERSION,
+    firstVersion: 1,
+    name: /navi[\s;,._-]*mumbai|vashi/i,
+    forecast: true
+  }
+];
+
+export const PMS_REPORTS = {
+  mis: { suffix: '', label: 'Summary of Revenue Report', pattern: /summary of (revenue|mis)/ },
+  audit: { suffix: 'Audit', label: 'Detail of Night Audit Report', pattern: /detail of night audit/ },
+  history: { suffix: 'History', label: 'History And Forecast Report', pattern: /history and forecast/ },
+  auditSummary: { suffix: 'AuditSummary', label: 'Summary of Night Audit Report', pattern: /summary of night audit/ },
+  revenueAnalysis: { suffix: 'RevenueAnalysis', label: 'Revenue Analysis Report', pattern: /revenue analysis/ },
+  guestStatus: { suffix: 'GuestStatus', label: 'Guest Status Report', pattern: /guest status/ }
 };
 
-/** Which Amravati report a subject or file name names ("Detail-of-Night-Audit-Report.pdf" → 'audit'). */
-export function amravatiReportKind(text) {
+export function pmsSite(unit) {
+  const site = PMS_SITES.find((entry) => entry.unit === unit);
+  if (!site) throw new Error(`No PMS feed for ${unit}`);
+  return site;
+}
+
+/** importSource key prefix of one hotel's report: ('CP NM', 'audit') → 'cpNmPmsAudit'. */
+export function pmsReportPrefix(unit, kind) {
+  return `${pmsSite(unit).prefix}${PMS_REPORTS[kind].suffix}`;
+}
+
+/** Which report a subject or file name names ("Detail-of-Night-Audit-Report.pdf" → 'audit'). */
+export function pmsReportKind(text) {
   const normal = String(text ?? '').toLowerCase().replace(/[-_.]+/g, ' ').replace(/\s+/g, ' ');
-  return Object.keys(AMRAVATI_REPORTS).find((kind) => AMRAVATI_REPORTS[kind].pattern.test(normal)) ?? null;
+  return Object.keys(PMS_REPORTS).find((kind) => PMS_REPORTS[kind].pattern.test(normal)) ?? null;
 }
 
 const ROOM_SECTION = 'Room Revenue & Occupancy';
@@ -258,19 +305,52 @@ function headerDate(rows) {
   return null;
 }
 
-/** The business date a report PDF prints in its header ("Date: 25-Nov-2026" → "2026-11-25"), or null. */
-export async function amravatiPrintedDate(buffer) {
-  return headerDate(reportRows(await extractPositionedPages(buffer)));
+// The report's title row: "<hotel> <report name>", the first line of every page.
+function titleRow(rows) {
+  return rows.find((row) => /report/i.test(row.text));
+}
+
+/** The hotel (unit) a report is printed for, from its title row, or null. */
+function printedSite(rows) {
+  const title = titleRow(rows)?.text ?? '';
+  return PMS_SITES.find((site) => site.name.test(title))?.unit ?? null;
+}
+
+// The business day a report covers. A History And Forecast report run past the
+// business day (CP NM's: From 11-Dec To 12-Dec, the 12th under "Forecast") covers its
+// last History row, not its To date; one run over past days only (an Amravati
+// backfill, From 23-Nov To 25-Nov) still covers its To date.
+function printedDate(rows) {
+  if (/history\s*and\s*forecast/i.test(titleRow(rows)?.text ?? '')) {
+    const past = historyRows(rows).filter((row) => !row.section.startsWith('forecast')).map((row) => row.date);
+    if (past.length) return past.reduce((a, b) => (b > a ? b : a));
+  }
+  return headerDate(rows);
+}
+
+/**
+ * The hotel a report PDF is printed for and the business date it covers
+ * ({ unit: 'CP NM', date: '2026-12-11' }); either is null when unreadable.
+ */
+export async function pmsPrintedHeader(buffer) {
+  const rows = reportRows(await extractPositionedPages(buffer));
+  return { unit: printedSite(rows), date: printedDate(rows) };
 }
 
 function istTodayIso() {
   return new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+function addDaysIso(iso, days) {
+  const d = new Date(`${iso}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 // The printed business date wins over the mail's sent date − 1 (a late resend);
 // anything unreadable or in the future falls back to the fetcher's date.
 function businessDate(rows, outDate) {
-  const printed = headerDate(rows);
+  const printed = printedDate(rows);
   if (!printed || printed > istTodayIso()) return { date: outDate, printed };
   const ms = Date.parse(`${printed}T00:00:00.000Z`);
   if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== printed) return { date: outDate, printed };
@@ -367,67 +447,67 @@ function totalRevenue(revenue) {
 }
 
 // ─── Writing to the daily record ─────────────────────────────────────────────
-function rowId(section, name) {
-  return `hotels:${UNIT}:${section}:${name}`.replaceAll(/\s+/g, '-').toLowerCase();
+function rowId(unit, section, name) {
+  return `hotels:${unit}:${section}:${name}`.replaceAll(/\s+/g, '-').toLowerCase();
 }
 
 // Unit-only rows for figures the shared hotel schema has no row for.
-function ensureUnitRow(data, section, name, direction = 'min') {
+function ensureUnitRow(site, data, section, name, direction = 'min') {
   data.hotels = data.hotels ?? [];
-  if (data.hotels.some((r) => r.unit === UNIT && r.section === section && r.name === name)) return;
-  data.hotels.push({ id: rowId(section, name), unit: UNIT, section, name, target: '', actual: '', mtd: '', ytd: '', direction });
+  if (data.hotels.some((r) => r.unit === site.unit && r.section === section && r.name === name)) return;
+  data.hotels.push({ id: rowId(site.unit, section, name), unit: site.unit, section, name, target: '', actual: '', mtd: '', ytd: '', direction });
 }
 
-function setKpi(data, section, name, period) {
+function setKpi(site, data, section, name, period) {
   if (!period || period.day === undefined || period.day === null) return;
-  const row = data.hotels.find((r) => r.unit === UNIT && r.section === section && r.name === name);
+  const row = data.hotels.find((r) => r.unit === site.unit && r.section === section && r.name === name);
   if (!row) return;
   row.actual = fmt(period.day);
   if (period.mtd !== undefined && period.mtd !== null) row.mtd = fmt(period.mtd);
 }
 
-function setUnitKpi(data, section, name, period, direction) {
+function setUnitKpi(site, data, section, name, period, direction) {
   if (!period || period.day === undefined || period.day === null) return;
-  ensureUnitRow(data, section, name, direction);
-  setKpi(data, section, name, period);
+  ensureUnitRow(site, data, section, name, direction);
+  setKpi(site, data, section, name, period);
 }
 
-function setPnlRevenue(data, revenue) {
+function setPnlRevenue(site, data, revenue) {
   if (revenue === undefined) return;
-  // Saved pnl arrays from before this unit existed have no CP Amravati row.
+  // Saved pnl arrays from before CP Amravati existed have no row for it.
   const pnlRows = data.pnl ?? [];
-  data.pnl = pnlRows.some((row) => row.unit === UNIT)
-    ? pnlRows.map((row) => (row.unit === UNIT ? { ...row, revenueToday: fmt(revenue) } : row))
-    : [...pnlRows, { unit: UNIT, revenueToday: fmt(revenue), purchasesToday: '', fixedCost: fixedCostDefaults[UNIT] ?? 0, mtdNetProfit: '', ytdNetProfit: '' }];
+  data.pnl = pnlRows.some((row) => row.unit === site.unit)
+    ? pnlRows.map((row) => (row.unit === site.unit ? { ...row, revenueToday: fmt(revenue) } : row))
+    : [...pnlRows, { unit: site.unit, revenueToday: fmt(revenue), purchasesToday: '', fixedCost: fixedCostDefaults[site.unit] ?? 0, mtdNetProfit: '', ytdNetProfit: '' }];
 }
 
-function writeRevenue(data, revenue) {
-  setKpi(data, ROOM_SECTION, 'Room Revenue', revenue.room);
+function writeRevenue(site, data, revenue) {
+  setKpi(site, data, ROOM_SECTION, 'Room Revenue', revenue.room);
   // The restaurant and the banquet line are written even at zero, so they always
-  // show in the Amravati section and the F&B Outlet Sales chart.
-  setKpi(data, FNB_SECTION, 'Bougainvillea Revenue', revenue.bougainvillea ?? (revenue.room ? ZERO : undefined));
-  setKpi(data, BANQUET_SECTION, 'Revenue Today', revenue.banquet ?? (revenue.room ? ZERO : undefined));
+  // show in the hotel's sections (and Amravati's in the F&B Outlet Sales chart).
+  setKpi(site, data, FNB_SECTION, 'Bougainvillea Revenue', revenue.bougainvillea ?? (revenue.room ? ZERO : undefined));
+  setKpi(site, data, BANQUET_SECTION, 'Revenue Today', revenue.banquet ?? (revenue.room ? ZERO : undefined));
   for (const line of revenue.others) {
-    if (line.day || line.mtd) setUnitKpi(data, FNB_SECTION, line.name, line);
+    if (line.day || line.mtd) setUnitKpi(site, data, FNB_SECTION, line.name, line);
   }
   // StayLink-era unit-only row, superseded by Bougainvillea Revenue (see schema.js).
-  data.hotels = data.hotels.filter((r) => !(r.unit === UNIT && r.name === 'POS Revenue'));
-  setPnlRevenue(data, totalRevenue(revenue));
+  data.hotels = data.hotels.filter((r) => !(r.unit === site.unit && r.name === 'POS Revenue'));
+  setPnlRevenue(site, data, totalRevenue(revenue));
 }
 
-async function loadDay(date) {
+async function loadDay(site, date) {
   const data = (await readDaily(date)) ?? buildSeedData();
-  ensureHotelUnitRows(data, UNIT);
+  ensureHotelUnitRows(data, site.unit);
   return data;
 }
 
-async function saveDay(date, data, kind, file, notes, values) {
-  const { prefix } = AMRAVATI_REPORTS[kind];
+async function saveDay(site, date, data, kind, file, notes, values) {
+  const prefix = pmsReportPrefix(site.unit, kind);
   data.importSource = {
     ...(data.importSource ?? {}),
     [`${prefix}File`]: path.basename(file),
     [`${prefix}ImportedAt`]: new Date().toISOString(),
-    [`${prefix}Version`]: CP_AMRAVATI_IMPORT_VERSION,
+    [`${prefix}Version`]: site.version,
     [`${prefix}Notes`]: notes,
     ...(values ? { [`${prefix}Values`]: values } : {})
   };
@@ -479,26 +559,26 @@ function occupancyProblem(occ) {
   return '';
 }
 
-async function importMis(rows, file, outDate) {
+async function importMis(site, rows, file, outDate) {
   const revenue = revenueFromMis(rows);
   const occ = occupancyStats(rows);
   if (!revenue.room && !occ.roomsSold) {
     throw new Error('Summary of Revenue layout not recognised (no Rate total or Occupancy Report rows)');
   }
   const when = businessDate(rows, outDate);
-  const data = await loadDay(when.date);
+  const data = await loadDay(site, when.date);
 
   const occProblem = occupancyProblem(occ);
   if (!occProblem) {
-    setKpi(data, ROOM_SECTION, 'Occupancy %', occ.occupancyPct);
-    setKpi(data, ROOM_SECTION, 'Rooms Sold', occ.roomsSold);
-    setKpi(data, ROOM_SECTION, 'ARR', occ.arr);
-    setKpi(data, ROOM_SECTION, 'RevPAR', occ.revpar);
-    setUnitKpi(data, ROOM_SECTION, 'PAX', occ.pax);
-    setUnitKpi(data, ROOM_SECTION, 'House Use Rooms', occ.houseUse, 'max');
-    setUnitKpi(data, ROOM_SECTION, 'Complimentary Rooms', occ.complimentary, 'max');
+    setKpi(site, data, ROOM_SECTION, 'Occupancy %', occ.occupancyPct);
+    setKpi(site, data, ROOM_SECTION, 'Rooms Sold', occ.roomsSold);
+    setKpi(site, data, ROOM_SECTION, 'ARR', occ.arr);
+    setKpi(site, data, ROOM_SECTION, 'RevPAR', occ.revpar);
+    setUnitKpi(site, data, ROOM_SECTION, 'PAX', occ.pax);
+    setUnitKpi(site, data, ROOM_SECTION, 'House Use Rooms', occ.houseUse, 'max');
+    setUnitKpi(site, data, ROOM_SECTION, 'Complimentary Rooms', occ.complimentary, 'max');
   }
-  writeRevenue(data, revenue);
+  writeRevenue(site, data, revenue);
 
   const total = totalRevenue(revenue);
   const notes = notesOf([
@@ -520,8 +600,8 @@ async function importMis(rows, file, outDate) {
     `expectedDepartures=${occ.expectedDeparture?.day ?? '?'}`,
     dateNote(when, outDate)
   ]);
-  await saveDay(when.date, data, 'mis', file, notes, { printedDate: when.printed, revenue, occupancy: occ, occupancyReliable: !occProblem, totalRevenue: total });
-  return { ok: true, date: when.date, unit: UNIT, mapped: { report: 'mis', occupancy: occ, occupancyProblem: occProblem || undefined, revenue, totalRevenue: total } };
+  await saveDay(site, when.date, data, 'mis', file, notes, { printedDate: when.printed, revenue, occupancy: occ, occupancyReliable: !occProblem, totalRevenue: total });
+  return { ok: true, date: when.date, unit: site.unit, mapped: { report: 'mis', occupancy: occ, occupancyProblem: occProblem || undefined, revenue, totalRevenue: total } };
 }
 
 // ─── Detail of Night Audit Report ────────────────────────────────────────────
@@ -532,7 +612,8 @@ export function settlementModeFor(rawMode) {
   const mode = String(rawMode ?? '').toLowerCase().trim();
   if (!mode) return null;
   if (/\bcash\b/.test(mode)) return 'Cash';
-  if (/upi|gpay|g-pay|google pay|phonepe|phone pe|paytm|bhim|wallet|\bqr\b/.test(mode)) return 'UPI';
+  // CP NM's POS takes "Mobile Payment" (₹336.20 in its first Dec 2026 MTD) besides "Upi Pos".
+  if (/upi|gpay|g-pay|google pay|phonepe|phone pe|paytm|bhim|wallet|\bqr\b|mobile\s*pay/.test(mode)) return 'UPI';
   if (/card|visa|master|amex|rupay|swipe|pos machine|\bedc\b/.test(mode)) return 'Credit Card';
   if (/zomato|swiggy/.test(mode)) return 'Zomato/Swiggy';
   if (/agoda|make\s*my\s*trip|\bmmt\b|booking\.?com|goibibo|expedia|\boyo\b|cleartrip|ease\s*my\s*trip|yatra|airbnb|trivago|hostelworld|\bota\b|travel agent|online/.test(mode)) return 'OTA Credit (MMT/Booking.com)';
@@ -570,12 +651,12 @@ function collectionBlocks(rows) {
   return blocks;
 }
 
-async function importAudit(rows, file, outDate) {
+async function importAudit(site, rows, file, outDate) {
   const revenue = revenueFromAudit(rows);
   if (!revenue.room) throw new Error('Detail of Night Audit layout not recognised (no Revenue Total(A) row)');
   const when = businessDate(rows, outDate);
-  const data = await loadDay(when.date);
-  writeRevenue(data, revenue);
+  const data = await loadDay(site, when.date);
+  writeRevenue(site, data, revenue);
 
   const blocks = collectionBlocks(rows);
   const none = { modes: [], total: undefined };
@@ -593,13 +674,13 @@ async function importAudit(rows, file, outDate) {
   // first — a re-import must not leave a stale mode behind.
   data.settlement = data.settlement ?? {};
   for (const mode of settlementModes) {
-    if (data.settlement[mode] && UNIT in data.settlement[mode]) {
-      const { [UNIT]: _dropped, ...rest } = data.settlement[mode];
+    if (data.settlement[mode] && site.unit in data.settlement[mode]) {
+      const { [site.unit]: _dropped, ...rest } = data.settlement[mode];
       data.settlement[mode] = rest;
     }
   }
   for (const [mode, amount] of Object.entries(settled)) {
-    if (amount > 0) data.settlement[mode] = { ...(data.settlement[mode] ?? {}), [UNIT]: fmt(amount) };
+    if (amount > 0) data.settlement[mode] = { ...(data.settlement[mode] ?? {}), [site.unit]: fmt(amount) };
   }
 
   const unlisted = (block) => {
@@ -624,7 +705,7 @@ async function importAudit(rows, file, outDate) {
     unmapped.length ? `unmappedModes=${unmapped.join('|')}` : '',
     dateNote(when, outDate)
   ]);
-  await saveDay(when.date, data, 'audit', file, notes, {
+  await saveDay(site, when.date, data, 'audit', file, notes, {
     printedDate: when.printed,
     revenue,
     totalRevenue: total,
@@ -633,7 +714,7 @@ async function importAudit(rows, file, outDate) {
     settlement: settled,
     unmapped
   });
-  return { ok: true, date: when.date, unit: UNIT, mapped: { report: 'audit', revenue, totalRevenue: total, settlement: settled, collections: collections.total, deposits: deposits.total, collectionsNotItemised: collectionsGap, unmapped } };
+  return { ok: true, date: when.date, unit: site.unit, mapped: { report: 'audit', revenue, totalRevenue: total, settlement: settled, collections: collections.total, deposits: deposits.total, collectionsNotItemised: collectionsGap, unmapped } };
 }
 
 // ─── History And Forecast Report ─────────────────────────────────────────────
@@ -674,28 +755,54 @@ export function historyRows(rows) {
 // A day whose Summary of Revenue (MIS) / Detail of Night Audit came from this PMS
 // already has the authoritative revenue total — and, from the MIS, room figures
 // (with MTD), unless its occupancy block had to be set aside (occupancyProblem).
-function hasCurrentImport(data, kind) {
-  const { prefix } = AMRAVATI_REPORTS[kind];
-  return Boolean(data.importSource?.[`${prefix}ImportedAt`]) && Number(data.importSource?.[`${prefix}Version`]) >= PMS_IMPORT_VERSION;
+function hasCurrentImport(site, data, kind) {
+  const prefix = pmsReportPrefix(site.unit, kind);
+  return Boolean(data.importSource?.[`${prefix}ImportedAt`]) && Number(data.importSource?.[`${prefix}Version`]) >= site.firstVersion;
 }
 
-function hasMisRoomFigures(data) {
-  return hasCurrentImport(data, 'mis') && data.importSource?.cpAmravatiValues?.occupancyReliable !== false;
+function hasMisRoomFigures(site, data) {
+  return hasCurrentImport(site, data, 'mis') && data.importSource?.[`${pmsReportPrefix(site.unit, 'mis')}Values`]?.occupancyReliable !== false;
 }
 
-const AMRAVATI_REVENUE_ROWS = ['Room Revenue', 'Bougainvillea Revenue', 'Continental Plan Revenue', 'Modified American Plan Revenue', 'Services Revenue', 'Revenue Today'];
+const HOTEL_REVENUE_ROWS = ['Room Revenue', 'Bougainvillea Revenue', 'Continental Plan Revenue', 'Modified American Plan Revenue', 'Services Revenue', 'Revenue Today'];
 
-async function fileHistoryDay(day, file, outDate, when) {
-  const data = await loadDay(day.date);
+// A hotel whose report runs past the business day (CP NM) has its forecast rows. Its
+// Forecast section shows the day after next, as CP Nagpur's does (the flash for D is
+// read on D+1, when "tomorrow" is D+2), so data.forecastDate, which both hotels'
+// headers print, stays the same. A report that stops short of D+2 fills nothing: its
+// D+1 row is kept in the notes rather than shown under the D+2 heading.
+function forecastFor(site, all, businessDay) {
+  if (!site.forecast) return null;
+  const date = addDaysIso(businessDay, 2);
+  const lastRow = all.reduce((last, row) => (row.date > last ? row.date : last), '');
+  return { date, row: all.find((row) => row.date === date) ?? null, lastRow, next: all.find((row) => row.date === addDaysIso(businessDay, 1)) ?? null };
+}
+
+function fileForecast(site, data, forecast) {
+  if (!forecast) return '';
+  const { date, row, lastRow, next } = forecast;
+  const nextNote = next ? `next day ${next.date}: occ=${fmt(next.occupancyPct)}% arrivals=${next.arrivals} departures=${next.departures}` : '';
+  if (!row) return notesOf([`no forecast row for ${date} (report runs to ${lastRow || '?'}) — Forecast left blank`, nextNote]);
   const one = (value) => ({ day: value });
+  setKpi(site, data, 'Forecast', 'Tomorrow Occupancy Forecast %', one(row.occupancyPct));
+  setKpi(site, data, 'Forecast', 'Arrivals', one(row.arrivals));
+  setKpi(site, data, 'Forecast', 'Departures', one(row.departures));
+  data.forecastDate = date;
+  return `forecast ${date}: occ=${fmt(row.occupancyPct)}% occupied=${row.occupied}/${row.totalRooms} arrivals=${row.arrivals} departures=${row.departures}`;
+}
+
+async function fileHistoryDay(site, day, file, outDate, when, forecast = null) {
+  const data = await loadDay(site, day.date);
+  const one = (value) => ({ day: value });
+  const forecastNote = fileForecast(site, data, forecast);
 
   // Without the MIS summary (a backfilled day), or when its occupancy block did not
   // add up, the room figures come from here. This report has no MTD column; the
   // day's MIS summary, once mailed, adds it.
-  const roomsFromHistory = !hasMisRoomFigures(data);
+  const roomsFromHistory = !hasMisRoomFigures(site, data);
   // The Revenue Analysis report is the second choice for the figures it carries (it
   // has their MTD too); this report then only adds the ones that one lacks.
-  const fromRevenueAnalysis = data.importSource?.cpAmravatiRevenueAnalysisValues?.roomFigures
+  const fromRevenueAnalysis = data.importSource?.[`${pmsReportPrefix(site.unit, 'revenueAnalysis')}Values`]?.roomFigures
     ? ['Occupancy %', 'Rooms Sold', 'ARR', 'RevPAR', 'PAX']
     : [];
   if (roomsFromHistory) {
@@ -704,15 +811,15 @@ async function fileHistoryDay(day, file, outDate, when) {
       ['ARR', day.arr], ['RevPAR', day.revpar], ['PAX', day.pax],
       ['House Use Rooms', day.houseUse, 'max'], ['Complimentary Rooms', day.complimentary, 'max']
     ]) {
-      if (!fromRevenueAnalysis.includes(name)) setUnitKpi(data, ROOM_SECTION, name, one(value), direction);
+      if (!fromRevenueAnalysis.includes(name)) setUnitKpi(site, data, ROOM_SECTION, name, one(value), direction);
     }
     // Revenue total = the unit's revenue rows as they now stand, until the Detail
     // of Night Audit or MIS summary for the day brings the full total.
-    if (!hasCurrentImport(data, 'audit') && !hasCurrentImport(data, 'mis')) {
+    if (!hasCurrentImport(site, data, 'audit') && !hasCurrentImport(site, data, 'mis')) {
       const sum = data.hotels
-        .filter((r) => r.unit === UNIT && AMRAVATI_REVENUE_ROWS.includes(r.name))
+        .filter((r) => r.unit === site.unit && HOTEL_REVENUE_ROWS.includes(r.name))
         .reduce((total, r) => total + (Number(String(r.actual ?? '').replace(/,/g, '')) || 0), 0);
-      setPnlRevenue(data, sum);
+      setPnlRevenue(site, data, sum);
     }
   }
 
@@ -729,14 +836,15 @@ async function fileHistoryDay(day, file, outDate, when) {
     `roomRev=${fmt(day.roomRevenue)}`,
     `pax=${day.pax}`,
     roomsFromHistory
-      ? `room figures from this report (${hasCurrentImport(data, 'mis') ? "the day's MIS occupancy block was not usable" : 'no MIS summary for the day'})`
+      ? `room figures from this report (${hasCurrentImport(site, data, 'mis') ? "the day's MIS occupancy block was not usable" : 'no MIS summary for the day'})`
       : '',
+    forecastNote,
     day.date !== when.date ? `from a ${when.printed ?? outDate} range report` : dateNote(when, outDate)
   ]);
-  await saveDay(day.date, data, 'history', file, notes, { printedDate: when.printed, day });
+  await saveDay(site, day.date, data, 'history', file, notes, { printedDate: when.printed, day, ...(forecast ? { forecast } : {}) });
 }
 
-async function importHistory(rows, file, outDate) {
+async function importHistory(site, rows, file, outDate) {
   const when = businessDate(rows, outDate);
   const all = historyRows(rows);
   const today = istTodayIso();
@@ -745,21 +853,27 @@ async function importHistory(rows, file, outDate) {
     if (!rows.some((row) => /history\s*and\s*forecast/i.test(row.text))) throw new Error('History And Forecast layout not recognised');
     return { ok: false, pending: true, reason: `no past-day rows (rows: ${all.map((row) => row.date).join(', ') || 'none'})`, date: when.date };
   }
-  for (const day of days) await fileHistoryDay(day, file, outDate, when);
   const latest = days.reduce((a, b) => (b.date > a.date ? b : a));
+  const forecast = forecastFor(site, all, latest.date);
+  for (const day of days) await fileHistoryDay(site, day, file, outDate, when, day.date === latest.date ? forecast : null);
   return {
     ok: true,
     date: latest.date,
     dates: days.map((day) => ({ date: day.date })),
-    unit: UNIT,
-    mapped: { report: 'history', days: days.length > 1 ? days.map((day) => day.date) : undefined, ...latest }
+    unit: site.unit,
+    mapped: {
+      report: 'history',
+      days: days.length > 1 ? days.map((day) => day.date) : undefined,
+      ...latest,
+      ...(forecast ? { forecast: forecast.row ? { date: forecast.date, ...forecast.row } : `none for ${forecast.date} (report runs to ${forecast.lastRow})` } : {})
+    }
   };
 }
 
 // ─── Reports kept for preview (totals in the notes) ──────────────────────────
 // From Dec 2026 "Rate" is "Room Rate", and the brought / carried forward balances are
 // split into "-FOM" and "-Banquets" lines (added back together here).
-async function importAuditSummary(rows, file, outDate) {
+async function importAuditSummary(site, rows, file, outDate) {
   const when = businessDate(rows, outDate);
   const day = (...keys) => {
     const found = keys.map((key) => amountPeriods(findRow(rows, key))?.day).filter((value) => value !== undefined);
@@ -777,13 +891,13 @@ async function importAuditSummary(rows, file, outDate) {
     excessShort: findRow(rows, 'excessshort')?.values?.[0]
   };
   if (values.rate === undefined && values.collections === undefined) throw new Error('Summary of Night Audit layout not recognised');
-  const data = await loadDay(when.date);
+  const data = await loadDay(site, when.date);
   const notes = notesOf([
     ...Object.entries(values).filter(([, value]) => value !== undefined).map(([key, value]) => `${key}=${fmt(value)}`),
     dateNote(when, outDate)
   ]);
-  await saveDay(when.date, data, 'auditSummary', file, notes, { printedDate: when.printed, ...values });
-  return { ok: true, date: when.date, unit: UNIT, mapped: { report: 'auditSummary', ...values } };
+  await saveDay(site, when.date, data, 'auditSummary', file, notes, { printedDate: when.printed, ...values });
+  return { ok: true, date: when.date, unit: site.unit, mapped: { report: 'auditSummary', ...values } };
 }
 
 // Room-type split (DLS / CLB / EXE / FPR / PRM): Total Rooms | Occupied | PAX |
@@ -791,7 +905,7 @@ async function importAuditSummary(rows, file, outDate) {
 // Avg Revenue per Pax | RevPAR, under "For The Day" / "Month" / "Year". From Dec
 // 2026 four occupancy-breakup columns (SGL / DBL / TPL / QUD) follow Occupied —
 // 14 numbers instead of 10, the first two and the last eight unchanged.
-async function importRevenueAnalysis(rows, file, outDate) {
+async function importRevenueAnalysis(site, rows, file, outDate) {
   const when = businessDate(rows, outDate);
   const typeRows = (section) => rows
     .filter((row) => row.section === section && [10, 14].includes(row.values.length))
@@ -805,19 +919,19 @@ async function importRevenueAnalysis(rows, file, outDate) {
   const isTotal = (row) => labelKey(row.type) === 'total';
   const dayTotal = roomTypes.find(isTotal);
   const monthTotal = typeRows('forthemonth').find(isTotal);
-  const data = await loadDay(when.date);
+  const data = await loadDay(site, when.date);
 
   // The MIS summary is the first choice for the room figures. When the day has none,
   // or its occupancy block did not add up, this report's Total rows carry the same
   // figures for the day and the month to date.
-  const roomFigures = Boolean(dayTotal) && !hasMisRoomFigures(data);
+  const roomFigures = Boolean(dayTotal) && !hasMisRoomFigures(site, data);
   if (roomFigures) {
     const stat = (field) => ({ day: dayTotal[field], mtd: monthTotal?.[field] });
-    setKpi(data, ROOM_SECTION, 'Occupancy %', stat('occupancyPct'));
-    setKpi(data, ROOM_SECTION, 'Rooms Sold', stat('occupied'));
-    setKpi(data, ROOM_SECTION, 'ARR', stat('avgRoomRevenue'));
-    setKpi(data, ROOM_SECTION, 'RevPAR', stat('revpar'));
-    setUnitKpi(data, ROOM_SECTION, 'PAX', stat('pax'));
+    setKpi(site, data, ROOM_SECTION, 'Occupancy %', stat('occupancyPct'));
+    setKpi(site, data, ROOM_SECTION, 'Rooms Sold', stat('occupied'));
+    setKpi(site, data, ROOM_SECTION, 'ARR', stat('avgRoomRevenue'));
+    setKpi(site, data, ROOM_SECTION, 'RevPAR', stat('revpar'));
+    setUnitKpi(site, data, ROOM_SECTION, 'PAX', stat('pax'));
   }
 
   const notes = notesOf([
@@ -826,15 +940,15 @@ async function importRevenueAnalysis(rows, file, outDate) {
     roomFigures ? `room figures (day${monthTotal ? ' and MTD' : ''}) from this report` : '',
     dateNote(when, outDate)
   ]);
-  await saveDay(when.date, data, 'revenueAnalysis', file, notes, { printedDate: when.printed, roomTypes, monthTotal, roomFigures });
-  return { ok: true, date: when.date, unit: UNIT, mapped: { report: 'revenueAnalysis', roomTypes, monthTotal, roomFigures } };
+  await saveDay(site, when.date, data, 'revenueAnalysis', file, notes, { printedDate: when.printed, roomTypes, monthTotal, roomFigures });
+  return { ok: true, date: when.date, unit: site.unit, mapped: { report: 'revenueAnalysis', roomTypes, monthTotal, roomFigures } };
 }
 
-async function importGuestStatus(rows, file, outDate) {
+async function importGuestStatus(site, rows, file, outDate) {
   const when = businessDate(rows, outDate);
-  const data = await loadDay(when.date);
-  await saveDay(when.date, data, 'guestStatus', file, notesOf(['guest list (preview only)', dateNote(when, outDate)]));
-  return { ok: true, date: when.date, unit: UNIT, mapped: { report: 'guestStatus' } };
+  const data = await loadDay(site, when.date);
+  await saveDay(site, when.date, data, 'guestStatus', file, notesOf(['guest list (preview only)', dateNote(when, outDate)]));
+  return { ok: true, date: when.date, unit: site.unit, mapped: { report: 'guestStatus' } };
 }
 
 const IMPORTERS = {
@@ -847,26 +961,39 @@ const IMPORTERS = {
 };
 
 /**
- * Imports one of the hotel's report PDFs for business date `outDate` (the
- * mail's sent date − 1; the report's printed date wins when they differ).
- * `kind` is a key of AMRAVATI_REPORTS; detected from the file name if omitted.
+ * Imports one of a hotel's report PDFs for business date `outDate` (the mail's
+ * sent date − 1; the report's printed date wins when they differ). `unit` is the
+ * hotel the mail was routed to — a report printed for another hotel is refused —
+ * or, when omitted, the hotel the report prints. `kind` is a key of PMS_REPORTS,
+ * detected from the file name if omitted.
  */
-export async function importCpAmravatiReport(file, outDate, kind = amravatiReportKind(path.basename(file))) {
+export async function importPmsReport(file, outDate, { unit, kind = pmsReportKind(path.basename(file)) } = {}) {
   const importer = IMPORTERS[kind];
-  if (!importer) throw new Error(`Not a CP Amravati report: ${path.basename(file)}`);
+  if (!importer) throw new Error(`Not a night-audit report: ${path.basename(file)}`);
   const rows = reportRows(await extractPositionedPages(await fs.readFile(file)));
-  return importer(rows, file, outDate);
+  const printed = printedSite(rows);
+  if (unit && printed && printed !== unit) {
+    throw new Error(`${PMS_REPORTS[kind].label} printed for ${pmsSite(printed).hotel}, not ${pmsSite(unit).hotel} — not imported`);
+  }
+  const target = unit ?? printed;
+  if (!target) throw new Error(`No hotel name in the title of ${path.basename(file)}`);
+  return importer(pmsSite(target), rows, file, outDate);
+}
+
+/** One CP Amravati report PDF — see importPmsReport. */
+export function importCpAmravatiReport(file, outDate, kind) {
+  return importPmsReport(file, outDate, { unit: 'CP Amravati', kind });
 }
 
 const isMain = process.argv[1] === fileURLToPath(import.meta.url);
 if (isMain) {
   const [, , file, outDate = new Date().toISOString().slice(0, 10)] = process.argv;
   if (!file) {
-    console.error('Usage: node importCpAmravatiReport.js <Amravati report PDF> [YYYY-MM-DD]');
+    console.error('Usage: node importCpAmravatiReport.js <CP Amravati or CP NM report PDF> [YYYY-MM-DD]');
     process.exit(1);
   }
   const { closeDailyStore } = await import('./dailyStore.js');
-  importCpAmravatiReport(file, outDate)
+  importPmsReport(file, outDate)
     .then((r) => console.log(JSON.stringify(r, null, 2)))
     .finally(() => closeDailyStore());
 }
